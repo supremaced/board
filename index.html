@@ -369,7 +369,7 @@ function makeCard() {
   sum.append(lml, lm, more);
   const list = h("ol", "moves");
   foot.append(sum, list);
-  root.append(head, result, opp.el, board, me.el, foot);
+  root.append(head, opp.el, board, me.el, result, foot);   // плашка итога под доской: доски соседних карточек на одной высоте
   return { root, title, tc, result, rw, rt, opp, me, board, foot, lml, lm, more, list, code: null };
 }
 
