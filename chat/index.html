@@ -119,6 +119,10 @@
   .gres.win { color: #2fa36b; background: color-mix(in srgb, #2fa36b 14%, transparent); } .gres.loss { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
   .gcard.compact .gbody { gap: 8px; } .gcard.compact .gp { padding: 1px 4px 1px 1px; } .gcard.compact .gclock { padding: 2px 6px; font-size: 13px; min-width: 52px; }
   .gcard.compact .gp .who span { display: none; }
+  .gwrite { display: block; width: 100%; margin: 6px 0 2px; padding: 7px 10px; border: 0; border-radius: 10px; font: inherit; font-size: 13.5px; font-weight: 600; color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); cursor: pointer; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .gwrite:active { background: color-mix(in srgb, var(--accent) 20%, transparent); }
+  .lsec { padding: 10px 16px 4px; font-size: 12.5px; font-weight: 650; letter-spacing: .02em; text-transform: uppercase; color: var(--hint); }
+  #v-list .row .tm.live { color: #2fa36b; font-weight: 600; }
   @media (max-height: 560px) { .gcard .gbody, .gcard .gres { display: none; } }
   .ava.own { box-shadow: 0 0 0 2px var(--section), 0 0 0 3.5px var(--accent); }
   .ava img { opacity: 0; transition: opacity .18s; } .ava img.ok { opacity: 1; }
@@ -499,7 +503,25 @@ function renderList() {
   renderBadge();
   if (S.tab !== "private" || S.dlg) return;
   const box = $("v-list"); box.textContent = "";
-  if (!S.dialogs.length) { const e = el("div", "empty"); e.appendChild(el("b", null, "Личных переписок нет")); e.appendChild(document.createTextNode("Когда игрок напишет аккаунту бота, диалог появится здесь.")); box.appendChild(e); return; }
+  const live = S.games.filter((g) => g.status === "playing" && g.acct && g.opp && g.acct.id && g.opp.id);
+  if (live.length) {
+    box.appendChild(el("div", "lsec", "Сейчас играют — написать сопернику"));
+    for (const g of live) {
+      const d = S.dialogs.find((x) => x.acct === g.acct.id && x.peer === g.opp.id);
+      const r = el("button", "row liverow" + (d && d.unread ? " unread" : "")); r.type = "button";
+      r.appendChild(avatar(g.opp.id, g.opp.name, "l"));
+      r.appendChild(el("span", "t", g.opp.name || ("Игрок " + g.opp.id)));
+      r.appendChild(el("span", "tm live", "● партия"));
+      const ln = el("span", "ln"); ln.appendChild(piece(g.acct.id)); ln.appendChild(el("span", null, acctName(g.acct.id, g.acct.name)));
+      ln.appendChild(el("span", "last", "— " + gameTitle(g) + " · ход " + (Math.floor((g.plies || 0) / 2) + 1)));
+      r.appendChild(ln);
+      if (d && d.unread) r.appendChild(el("span", "badge", String(d.unread))); else r.appendChild(el("span"));
+      r.addEventListener("click", () => openDialog(g.acct.id, g.opp.id, g.opp.name));
+      box.appendChild(r);
+    }
+    if (S.dialogs.length) box.appendChild(el("div", "lsec", "Переписки"));
+  }
+  if (!S.dialogs.length && !live.length) { const e = el("div", "empty"); e.appendChild(el("b", null, "Личных переписок нет")); e.appendChild(document.createTextNode("Когда игрок напишет аккаунту бота, диалог появится здесь.")); box.appendChild(e); return; }
   for (const d of S.dialogs) {
     const r = el("button", "row" + (d.unread ? " unread" : "")); r.type = "button";
     r.appendChild(avatar(d.peer, peerTitle(d), "l"));
@@ -545,9 +567,9 @@ function addDm(m) {
   const n = $("v-dialog").querySelector('[data-id="' + m.id + '"]'); if (n) n.classList.add("new");
   if (stick || m.mine) toBottom(); else pillShow();
 }
-async function openDialog(acct, peer) {
+async function openDialog(acct, peer, nameHint) {
   const d = S.dialogs.find((x) => x.acct === acct && x.peer === peer) || { acct, peer };
-  S.dlg = { acct, peer, peerName: d.peerName };
+  S.dlg = { acct, peer, peerName: d.peerName || nameHint };
   S.dmsgs = []; d.unread = 0; renderBadge();
   showView();
   try {
@@ -650,6 +672,11 @@ function gameCard(g, compact, collapsible) {
   if (bd) { const bx = el("div", "gboard"); bx.appendChild(bd.svg); body.appendChild(bx); }
   const pl = el("div", "gplayers"); pl.appendChild(gamePlayer(g, "me", compact)); pl.appendChild(gamePlayer(g, "opp", compact));
   body.appendChild(pl); card.appendChild(body);
+  if (compact && g.status === "playing" && g.acct && g.opp && g.acct.id && g.opp.id) {
+    const wb = el("button", "gwrite", "✉ Написать · " + (g.opp.name || "сопернику")); wb.type = "button";
+    wb.addEventListener("click", () => openDialog(g.acct.id, g.opp.id, g.opp.name));
+    card.appendChild(wb);
+  }
   if (g.status === "ended") {
     const r = el("div", "gres " + (RESULTS[g.result] ? g.result : "draw"), (RESULTS[g.result] || "Партия окончена") + (g.result_text ? " · " + g.result_text : ""));
     card.appendChild(r);
@@ -682,7 +709,7 @@ function renderGames() {
   }
   tickGames();
 }
-const needGames = () => !!S.dlg || S.tab === "public";   // в списке диалогов панели нет — и не опрашиваем
+const needGames = () => !!S.dlg || S.tab === "public" || S.tab === "private";   // в списке диалогов — блок «Сейчас играют»
 async function gamesLoop() {   // 4 с, пока идут партии; 15 с, когда их нет
   for (;;) {
     await sleep(S.games.some((g) => g.status === "playing") ? 4000 : 15000);
@@ -697,7 +724,7 @@ async function refreshGames() {
     if (my !== S.gSeq) return;   // пока ждали, ушёл более новый запрос — этот ответ устарел
     if (typeof d.now === "number") S.skew = d.now - Date.now();
     if (d.same) return;
-    mergePhotos(d.photos); S.games = d.games || []; S.gh = d.h || ""; renderGames();
+    mergePhotos(d.photos); S.games = d.games || []; S.gh = d.h || ""; renderGames(); renderList();
   } catch (e) { if (e.status === 401 || e.status === 403) authFail(e); }
 }
 
