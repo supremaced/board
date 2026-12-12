@@ -2,36 +2,182 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-<title>Доска</title>
-<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Партии бота</title>
 <style>
-  :root { --bg: #ffffff; --fg: #1d1d1f; --muted: #8a8a8e; --light: #f0d9b5; --dark: #b58863; --frame: #6e4a2e; --hl: rgba(255, 214, 10, .55); --acc: #2b7cd3; }
-  html, body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-  main { max-width: 560px; margin: 0 auto; padding: 12px; }
-  h1 { font-size: 16px; font-weight: 600; margin: 0 0 8px; }
-  .sub { color: var(--muted); font-size: 13px; margin-bottom: 10px; }
-  svg { width: 100%; height: auto; display: block; border-radius: 6px; }
-  #board { width: 100%; }
-  .moves { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 4px 10px; font-variant-numeric: tabular-nums; font-size: 14px; }
-  .moves span.n { color: var(--muted); }
-  .moves span.last { color: var(--acc); font-weight: 600; }
-  .err { color: #c0392b; }
+  /* Светлая тема по умолчанию; тёмная — prefers-color-scheme, ?theme=dark или colorScheme Telegram. */
+  :root {
+    --bg: #e6e9ed; --surface: #ffffff; --ink: #17202a; --muted: #667080; --line: #d5dae1;
+    --bot: #2f55d4; --signal: #f2a61b; --signal-ink: #2a1c00; --low: #d93a33;
+    --win: #1d8a56; --loss: #c63d36; --draw: #687283;
+    --wood-l: #ecd3a9; --wood-d: #a8754b; --frame: #4a3322; --coord: #ead9be; --hl: rgba(255, 206, 40, .5); --arrow: rgba(37, 84, 214, .78);
+    --shadow: 0 1px 2px rgba(23, 32, 42, .06), 0 10px 28px -16px rgba(23, 32, 42, .28);
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0e1217; --surface: #171c23; --ink: #e6eaf0; --muted: #8c96a4; --line: #29313b;
+      --bot: #8aa3ff; --signal: #f4b53f; --signal-ink: #231700; --low: #ff5a4f;
+      --win: #43c487; --loss: #ff6b61; --draw: #9aa3b1;
+      --wood-l: #d8bd92; --wood-d: #8b5d39; --frame: #2c1f15; --coord: #cdb796; --hl: rgba(255, 206, 40, .42); --arrow: rgba(120, 155, 255, .85);
+      --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 12px 30px -18px rgba(0, 0, 0, .7);
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0e1217; --surface: #171c23; --ink: #e6eaf0; --muted: #8c96a4; --line: #29313b;
+    --bot: #8aa3ff; --signal: #f4b53f; --signal-ink: #231700; --low: #ff5a4f;
+    --win: #43c487; --loss: #ff6b61; --draw: #9aa3b1;
+    --wood-l: #d8bd92; --wood-d: #8b5d39; --frame: #2c1f15; --coord: #cdb796; --hl: rgba(255, 206, 40, .42); --arrow: rgba(120, 155, 255, .85);
+    --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 12px 30px -18px rgba(0, 0, 0, .7);
+    color-scheme: dark;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink); }
+  body { font: 15px/1.4 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; -webkit-text-size-adjust: 100%; }
+  main { max-width: 1060px; margin: 0 auto; padding: 14px max(12px, env(safe-area-inset-right)) 28px max(12px, env(safe-area-inset-left)); }
+  button { font: inherit; }
+  :focus-visible { outline: 2px solid var(--bot); outline-offset: 2px; }
+
+  .top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 2px 4px 14px; }
+  .top h1 { margin: 0; font-size: 22px; line-height: 1.15; font-weight: 700; letter-spacing: -.01em; }
+  .live { margin: 0; display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 13px; white-space: nowrap; }
+  .live .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
+  .live.ok .dot { background: var(--win); }
+  .live.bad .dot { background: var(--low); }
+  @media (prefers-reduced-motion: no-preference) {
+    .live.ok .dot { animation: pulse 2.5s ease-out infinite; }
+    @keyframes pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--win) 55%, transparent); } 70%, 100% { box-shadow: 0 0 0 7px transparent; } }
+  }
+
+  .games { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); gap: 18px; align-items: start; }
+
+  .card { background: var(--surface); border-radius: 20px; box-shadow: var(--shadow); padding: 6px 12px 4px; min-width: 0; transition: opacity .3s; }
+  .card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 8px 2px 4px; }
+  .card-head h2 { margin: 0; font-size: 17px; font-weight: 650; letter-spacing: -.005em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card-head .tc { color: var(--muted); font-size: 14px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+  .result { display: flex; align-items: baseline; gap: 10px; margin: 4px 2px 6px; padding: 8px 12px; border-radius: 12px; background: color-mix(in srgb, var(--rc) 13%, transparent); }
+  .result[hidden] { display: none; }
+  .result strong { color: var(--rc); font-size: 16px; }
+  .result span { color: var(--ink); opacity: .8; font-size: 14px; }
+  .result.win { --rc: var(--win); } .result.loss { --rc: var(--loss); } .result.draw { --rc: var(--draw); }
+
+  .player { position: relative; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 11px; padding: 9px 2px; }
+  .player.turn::before { content: ""; position: absolute; left: -12px; top: 12px; bottom: 12px; width: 3px; border-radius: 0 3px 3px 0; background: var(--signal); }
+  .ava { position: relative; width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; overflow: hidden; color: #fff; font-weight: 650; font-size: 15px; letter-spacing: .02em; background: var(--ava, #7b8594); flex: none; user-select: none; }
+  .ava img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: var(--surface); }
+  .player.me .ava { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--bot); }
+  .who { min-width: 0; }
+  .nrow { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  .name { font-weight: 600; font-size: 15.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tag { flex: none; font-size: 11.5px; font-weight: 650; color: var(--bot); background: color-mix(in srgb, var(--bot) 14%, transparent); padding: 1px 7px; border-radius: 6px; }
+  .meta { display: flex; align-items: center; gap: 6px; margin-top: 2px; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .meta .elo:not(:empty)::before { content: ""; display: inline-block; width: 1px; height: 11px; background: var(--line); margin: 0 7px 0 3px; vertical-align: -1px; }
+  .disc { width: 11px; height: 11px; border-radius: 50%; flex: none; }
+  .disc.w { background: #f6efe0; box-shadow: inset 0 0 0 1px #9b8a6d; }
+  .disc.b { background: #2a2a2a; box-shadow: inset 0 0 0 1px #000; }
+
+  .clock { min-width: 88px; text-align: center; padding: 7px 12px; border-radius: 11px; border: 1.5px solid var(--line); color: var(--ink);
+           font: 650 22px/1 ui-rounded, "SF Pro Rounded", system-ui, -apple-system, sans-serif; font-variant-numeric: tabular-nums; letter-spacing: .01em;
+           transition: background-color .25s, color .25s, border-color .25s; }
+  .clock.none { color: var(--muted); font-weight: 500; }
+  .clock.run { background: var(--signal); border-color: var(--signal); color: var(--signal-ink); }
+  .clock.low { color: var(--low); border-color: color-mix(in srgb, var(--low) 45%, transparent); }
+  .clock.low.run { background: var(--low); border-color: var(--low); color: #fff; }
+  .clock[hidden] { display: none; }
+  .notag .tag { display: none; }
+  .card.stale .clock { opacity: .5; }
+
+  .board { margin: 2px 0; }
+  .board svg { display: block; width: 100%; height: auto; border-radius: 10px; }
+  .board .l { fill: var(--wood-l); } .board .d { fill: var(--wood-d); } .board .fr { fill: var(--frame); }
+  .board .hl { fill: var(--hl); } .board .co { fill: var(--coord); font: 600 13px system-ui, sans-serif; }
+  .board .num { fill: rgba(255, 255, 255, .55); font: 500 10px system-ui, sans-serif; }
+  .board .arrow { stroke: var(--arrow); stroke-width: 6; stroke-linecap: round; }
+  .board .nopos { padding: 40px 12px; text-align: center; color: var(--muted); border: 1.5px dashed var(--line); border-radius: 10px; }
+
+  .foot { margin: 2px -12px 0; border-top: 1px solid var(--line); }
+  .foot summary { list-style: none; display: flex; align-items: baseline; gap: 8px; padding: 11px 14px 12px; cursor: pointer; font-size: 14px; }
+  .foot .lml, .foot .more { white-space: nowrap; flex: none; }
+  .foot .lm { min-width: 0; overflow-wrap: anywhere; }
+  .foot summary::-webkit-details-marker { display: none; }
+  .foot .lml { color: var(--muted); }
+  .foot .lm { font-weight: 650; font-variant-numeric: tabular-nums; }
+  .foot .more { margin-left: auto; color: var(--bot); white-space: nowrap; }
+  .foot .more::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 7px; border: solid currentColor; border-width: 0 1.6px 1.6px 0; transform: translateY(-3px) rotate(45deg); transition: transform .2s; }
+  .foot[open] .more::after { transform: translateY(0) rotate(-135deg); }
+  .moves { list-style: none; margin: 0; padding: 0 14px 14px; column-width: 150px; column-gap: 22px; font-size: 14px; font-variant-numeric: tabular-nums; }
+  .moves li { display: flex; gap: 8px; padding: 2px 0; break-inside: avoid; }
+  .moves li > span { flex: 1 1 0; min-width: 0; }
+  .moves .n { flex: none; width: 2.1em; color: var(--muted); }
+  .moves .cur { color: var(--bot); font-weight: 650; }
+  .moves .none { display: block; color: var(--muted); }
+
+  .state { text-align: center; padding: 44px 20px 40px; background: var(--surface); border-radius: 20px; box-shadow: var(--shadow); margin-bottom: 18px; }
+  .state[hidden] { display: none; }
+  .state h2 { margin: 0 0 6px; font-size: 19px; }
+  .state p { margin: 0 auto; max-width: 34em; color: var(--muted); }
+  .state button { margin-top: 16px; padding: 9px 18px; border-radius: 11px; border: 0; background: var(--bot); color: #fff; font-weight: 600; cursor: pointer; }
+  .state.compact { text-align: left; display: flex; align-items: center; gap: 14px; padding: 12px 14px; }
+  .state.compact h2 { font-size: 15px; margin: 0; }
+  .state.compact p { font-size: 13px; margin: 0; }
+  .state.compact div { flex: 1; min-width: 0; }
+  .state.compact button { margin: 0; padding: 7px 13px; }
+
+  .idle { margin-top: 22px; }
+  .idle[hidden] { display: none; }
+  .idle h2 { margin: 0 4px 8px; font-size: 14px; font-weight: 600; color: var(--muted); }
+  .idle ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+  .idle li { display: flex; align-items: center; gap: 9px; padding: 6px 12px 6px 6px; border-radius: 999px; background: var(--surface); box-shadow: var(--shadow); min-width: 0; max-width: 100%; }
+  .idle .ava { width: 30px; height: 30px; font-size: 12px; }
+  .idle .nm { font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .idle .st { color: var(--muted); font-size: 13px; white-space: nowrap; }
+  .idle .el { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+
+  @media (min-width: 760px) {
+    main { padding-top: 26px; }
+    .top { margin-bottom: 20px; }
+    .top h1 { font-size: 26px; }
+    .games { gap: 22px; }
+    .card { padding: 8px 16px 4px; }
+    .foot { margin: 2px -16px 0; }
+    .player.turn::before { left: -16px; }
+  }
 </style>
 </head>
 <body>
 <main>
-  <h1 id="title">Доска</h1>
-  <div class="sub" id="sub"></div>
-  <div id="board"></div>
-  <div class="moves" id="moves"></div>
+  <header class="top">
+    <h1>Партии бота</h1>
+    <p class="live" id="live"><i class="dot"></i><span id="liveText">Подключение к мосту…</span></p>
+  </header>
+  <section class="state" id="state" hidden aria-live="polite">
+    <div><h2 id="stateTitle"></h2><p id="stateText"></p></div>
+    <button type="button" id="retry" hidden>Повторить</button>
+  </section>
+  <section class="games" id="games"></section>
+  <section class="idle" id="idle" hidden><h2>Аккаунты без партии</h2><ul id="idleList"></ul></section>
 </main>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <radialGradient id="pw" cx="40%" cy="35%" r="70%"><stop offset="0%" stop-color="#fffdf6"/><stop offset="100%" stop-color="#ddd0b5"/></radialGradient>
+    <radialGradient id="pb" cx="40%" cy="35%" r="70%"><stop offset="0%" stop-color="#5c5c5c"/><stop offset="100%" stop-color="#141414"/></radialGradient>
+    <marker id="ah" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="3.2" markerHeight="3.2" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill: var(--arrow)"/></marker>
+  </defs>
+</svg>
 <script>
-// Формат позиции — telegram.py (encode_position), версия "1". Страница не хранит и не отправляет ничего: только рисует то, что в ссылке.
+// Формат позиции — telegram.py (encode_position), версия "1". Живые партии — GET <мост>/live.json (контракт v1).
+// Страница ничего не хранит и не отправляет: только читает endpoint.json, live.json и /avatar/<id>.
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 const ROTATED = ["american"];
-const LIGHT = "#f0d9b5", DARK = "#b58863", FRAME = "#6e4a2e", HL = "rgba(255, 214, 10, .55)";
-const NAMES = { russian: "Русские шашки", international: "Международные шашки", american: "Английские шашки", diagonal: "Диагональные шашки", giveaway: "Поддавки" };
+const NAMES = { russian: "Русские шашки", international: "Международные шашки", american: "Английские шашки", diagonal: "Диагональные шашки", giveaway: "Поддавки", frisian: "Фризские шашки" };
+const POLL_MS = 2500;
+const LOW_MS = 20000;
+const GH_ENDPOINT = "https://api.github.com/repos/supremaced/board/contents/endpoint.json";
+const RESULTS = { win: "Победа", loss: "Поражение", draw: "Ничья" };
 
 function darkSquares(size) {
   const out = [];
@@ -72,44 +218,91 @@ function sqName(sq, size) {   // международные — номерами
   const c = sq.charCodeAt(0) - 97, r = size - parseInt(sq.slice(1), 10);
   return String(r * 5 + Math.floor(c / 2) + 1);
 }
+function moveText(path, size, jump) {   // jump не известен — взятием считаем только путь из 3+ полей
+  if (jump == null) jump = path.length > 2;
+  return path.map((sq) => sqName(sq, size)).join(jump ? ":" : "-");
+}
+function captureFlags(pos) {   // какие ходы — взятия: проигрываем ходы от начальной расстановки; не сошлось с доской — null
+  const size = pos.size, rows = size === 10 ? 4 : 3, occ = {};
+  for (const s of darkSquares(size)) { const r = parseInt(s.slice(1), 10); if (r <= rows || r > size - rows) occ[s] = 1; }
+  const flags = [];
+  for (const path of pos.moves) {
+    if (!path.length || path.some((s) => !s) || !occ[path[0]]) return null;
+    let jump = false;
+    delete occ[path[0]];
+    for (let i = 1; i < path.length; i++) {
+      const f0 = path[i - 1].charCodeAt(0), r0 = parseInt(path[i - 1].slice(1), 10), f1 = path[i].charCodeAt(0), r1 = parseInt(path[i].slice(1), 10);
+      const df = Math.sign(f1 - f0), dr = Math.sign(r1 - r0);
+      if (!df || !dr || Math.abs(f1 - f0) !== Math.abs(r1 - r0)) return null;
+      for (let f = f0 + df, r = r0 + dr; f !== f1; f += df, r += dr) {
+        const s = String.fromCharCode(f) + r;
+        if (occ[s]) { delete occ[s]; jump = true; }
+      }
+    }
+    if (occ[path[path.length - 1]]) return null;
+    occ[path[path.length - 1]] = 1;
+    flags.push(jump);
+  }
+  const a = Object.keys(occ).sort().join(), b = Object.keys(pos.pieces).sort().join();
+  return a === b ? flags : null;
+}
+function fmtClock(ms) {   // 3:03, 1:02:03; меньше 10 с — с десятыми
+  if (ms == null || !isFinite(ms)) return "—";
+  ms = Math.max(0, ms);
+  if (ms < 10000) return "0:0" + Math.floor(ms / 1000) + "." + Math.floor(ms % 1000 / 100);
+  const s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), ss = String(s % 60).padStart(2, "0");
+  return h ? h + ":" + String(m).padStart(2, "0") + ":" + ss : m + ":" + ss;
+}
+function initials(name) {
+  const words = String(name || "").replace(/[_\-.]+/g, " ").replace(/[^\p{L}\s]/gu, "").trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return "?";
+  return (words[0][0] + (words[1] ? words[1][0] : "")).toUpperCase();
+}
+function hue(id) {
+  let h = 5381;
+  for (const ch of String(id || "")) h = ((h * 33) ^ ch.charCodeAt(0)) >>> 0;
+  return h % 360;
+}
+function plural(n, one, few, many) {
+  const a = n % 10, b = n % 100;
+  return n + " " + (a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many);
+}
+
+// ---------- доска ----------
 function render(pos) {
   const { size, pieces, lf, lt } = pos;
   const swap = ROTATED.indexOf(pos.variant) >= 0;
-  const cell = 56, m = 22, W = size * cell + 2 * m;
+  const cell = 56, m = size === 10 ? 12 : 22, W = size * cell + 2 * m;
   const NS = "http://www.w3.org/2000/svg";
-  const el = (t, a, p) => { const e = document.createElementNS(NS, t); for (const k in a) e.setAttribute(k, a[k]); (p || svg).appendChild(e); return e; };
   const svg = document.createElementNS(NS, "svg");
+  const el = (t, a, p) => { const e = document.createElementNS(NS, t); for (const k in a) e.setAttribute(k, a[k]); (p || svg).appendChild(e); return e; };
   svg.setAttribute("viewBox", "0 0 " + W + " " + W);
-  const defs = el("defs", {});
-  const grad = (id, c1, c2) => { const g = el("radialGradient", { id, cx: "40%", cy: "35%", r: "70%" }, defs); el("stop", { offset: "0%", "stop-color": c1 }, g); el("stop", { offset: "100%", "stop-color": c2 }, g); };
-  grad("gw", "#fffdf6", "#e2d6bd"); grad("gb", "#5a5a5a", "#161616");
-  el("rect", { x: 0, y: 0, width: W, height: W, rx: 8, fill: FRAME });
-  // ориентация: наш аккаунт внизу
-  const col = (f) => pos.myWhite ? f : size - 1 - f;
-  const row = (r) => pos.myWhite ? size - r : r - 1;          // r — номер горизонтали 1..size
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", "Позиция на доске " + size + "×" + size);
+  el("rect", { x: 0, y: 0, width: W, height: W, rx: 10, class: "fr" });
+  const col = (f) => pos.myWhite ? f : size - 1 - f;               // бот снизу
+  const row = (r) => pos.myWhite ? size - r : r - 1;               // r — номер горизонтали 1..size
   for (let r = 1; r <= size; r++) for (let f = 0; f < size; f++) {
     const x = m + col(f) * cell, y = m + row(r) * cell;
     const dark = (f + r) % 2 === 1;
-    el("rect", { x, y, width: cell, height: cell, fill: dark ? DARK : LIGHT });
     const sq = String.fromCharCode(97 + f) + r;
-    if (sq === lf || sq === lt) el("rect", { x, y, width: cell, height: cell, fill: HL });
-    if (size === 10 && dark) el("text", { x: x + 4, y: y + 12, "font-size": 10, fill: "rgba(255,255,255,.55)" }).textContent = sqName(sq, size);
+    el("rect", { x, y, width: cell, height: cell, class: dark ? "d" : "l" });
+    if (sq === lf || sq === lt) el("rect", { x, y, width: cell, height: cell, class: "hl" });
+    if (size === 10 && dark) el("text", { x: x + 4, y: y + 12, class: "num" }).textContent = sqName(sq, size);
   }
-  for (let i = 0; i < size; i++) {   // координаты
+  if (size !== 10) for (let i = 0; i < size; i++) {   // координаты
     const fx = m + col(i) * cell + cell / 2, ry = m + row(i + 1) * cell + cell / 2;
-    if (size !== 10) {
-      el("text", { x: fx, y: W - 6, "text-anchor": "middle", "font-size": 13, fill: "#f3e6d0" }).textContent = String.fromCharCode(97 + i);
-      el("text", { x: m / 2, y: ry + 5, "text-anchor": "middle", "font-size": 13, fill: "#f3e6d0" }).textContent = String(i + 1);
-    }
+    el("text", { x: fx, y: W - 6, "text-anchor": "middle", class: "co" }).textContent = String.fromCharCode(97 + i);
+    el("text", { x: m / 2, y: ry + 5, "text-anchor": "middle", class: "co" }).textContent = String(i + 1);
   }
+  const center = (sq) => [m + col(sq.charCodeAt(0) - 97) * cell + cell / 2, m + row(parseInt(sq.slice(1), 10)) * cell + cell / 2];
   for (const sq in pieces) {
     let p = pieces[sq];
     if (swap) p = { w: "b", b: "w", W: "B", B: "W" }[p];
-    const f = sq.charCodeAt(0) - 97, r = parseInt(sq.slice(1), 10);
-    const cx = m + col(f) * cell + cell / 2, cy = m + row(r) * cell + cell / 2, R = cell * 0.38;
+    const [cx, cy] = center(sq), R = cell * 0.38;
     const white = p.toLowerCase() === "w";
     el("circle", { cx, cy: cy + 2.5, r: R, fill: "rgba(0,0,0,.35)" });
-    el("circle", { cx, cy, r: R, fill: white ? "url(#gw)" : "url(#gb)", stroke: white ? "#7a6a50" : "#000", "stroke-width": 1.5 });
+    el("circle", { cx, cy, r: R, fill: white ? "url(#pw)" : "url(#pb)", stroke: white ? "#7a6a50" : "#000", "stroke-width": 1.5 });
     el("circle", { cx, cy, r: R * 0.62, fill: "none", stroke: white ? "rgba(120,100,70,.55)" : "rgba(255,255,255,.22)", "stroke-width": 2 });
     if (p === "W" || p === "B") {   // дамка — золотая корона
       const s = R * 0.55, y0 = cy + s * 0.45;
@@ -117,35 +310,371 @@ function render(pos) {
       el("polygon", { points: pts, fill: "#e6b422", stroke: "#8a6508", "stroke-width": 1.2, "stroke-linejoin": "round" });
     }
   }
-  if (lf && lt) {   // стрелка последнего хода
-    const c = (sq) => [m + col(sq.charCodeAt(0) - 97) * cell + cell / 2, m + row(parseInt(sq.slice(1), 10)) * cell + cell / 2];
-    const [x1, y1] = c(lf), [x2, y2] = c(lt);
-    el("line", { x1, y1, x2, y2, stroke: "rgba(43,124,211,.55)", "stroke-width": 5, "stroke-linecap": "round" });
+  if (lf && lt) {   // стрелка последнего хода (взятие — ломаной по пути), остриё — у края фигуры
+    const lastPath = pos.moves.length ? pos.moves[pos.moves.length - 1] : null;
+    const path = lastPath && lastPath[0] === lf && lastPath[lastPath.length - 1] === lt ? lastPath : [lf, lt];
+    const pts = path.map(center);
+    const [x1, y1] = pts[pts.length - 2], [x2, y2] = pts[pts.length - 1];
+    const len = Math.hypot(x2 - x1, y2 - y1) || 1, cut = cell * 0.22;
+    pts[pts.length - 1] = [x2 - (x2 - x1) / len * cut, y2 - (y2 - y1) / len * cut];
+    el("polyline", { points: pts.map((p) => p.join(",")).join(" "), fill: "none", class: "arrow", "stroke-linejoin": "round", "marker-end": "url(#ah)" });
   }
   return svg;
 }
-function show() {
-  const tg = window.Telegram && window.Telegram.WebApp;
-  try { if (tg) { tg.ready(); tg.expand(); const t = tg.themeParams || {}; if (t.bg_color) document.documentElement.style.setProperty("--bg", t.bg_color); if (t.text_color) document.documentElement.style.setProperty("--fg", t.text_color); if (t.hint_color) document.documentElement.style.setProperty("--muted", t.hint_color); if (t.link_color) document.documentElement.style.setProperty("--acc", t.link_color); } } catch (e) {}
-  const q = new URLSearchParams(location.search);
-  const code = (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || q.get("tgWebAppStartParam") || q.get("p") || decodeURIComponent(location.hash.replace(/^#/, ""));
-  try {
-    const pos = decode(code);
-    document.getElementById("title").textContent = NAMES[pos.variant] || pos.variant;
-    const n = pos.moves.length;
-    document.getElementById("sub").textContent = (pos.myWhite ? "Бот снизу, первая сторона" : "Бот снизу, вторая сторона") + (n ? " · ходов: " + n : "");
-    document.getElementById("board").appendChild(render(pos));
-    const mv = document.getElementById("moves");
-    pos.moves.forEach((path, i) => {
-      if (i % 2 === 0) { const s = document.createElement("span"); s.className = "n"; s.textContent = (i / 2 + 1) + "."; mv.appendChild(s); }
-      const s = document.createElement("span");
-      s.textContent = path.map((sq) => sqName(sq, pos.size)).join(path.length > 2 ? ":" : "-");
-      if (i === n - 1) s.className = "last";
-      mv.appendChild(s);
-    });
-  } catch (e) {
-    document.getElementById("sub").innerHTML = '<span class="err">' + String(e.message || e) + "</span>";
+
+// ---------- DOM ----------
+function h(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function setText(e, s) { s = s == null ? "" : String(s); if (e.textContent !== s) e.textContent = s; }
+function setCls(e, cls, on) { if (e.classList.contains(cls) !== !!on) e.classList.toggle(cls, !!on); }
+
+function setAvatar(ava, person, base) {
+  const p = person || {};
+  const key = (p.id || "") + "|" + (p.avatar ? base : "") + "|" + (p.name || "");
+  if (ava.dataset.key === key) return;
+  ava.dataset.key = key;
+  ava.style.setProperty("--ava", "hsl(" + hue(p.id || p.name) + " 36% 46%)");
+  ava.replaceChildren(document.createTextNode(initials(p.name)));
+  if (p.avatar && p.id && base) {
+    const img = new Image();
+    img.alt = "";
+    img.decoding = "async";
+    img.onerror = () => img.remove();   // нет фото или мост не отдал — остаются инициалы
+    img.src = base + "avatar/" + encodeURIComponent(p.id);
+    ava.appendChild(img);
   }
+}
+
+function makePlayer(isMe) {
+  const el = h("div", "player" + (isMe ? " me" : ""));
+  const ava = h("span", "ava"), who = h("div", "who"), nrow = h("div", "nrow"), name = h("span", "name");
+  nrow.append(name);
+  if (isMe) nrow.append(h("span", "tag", "бот"));
+  const meta = h("div", "meta"), disc = h("i", "disc"), side = h("span", "side"), elo = h("span", "elo");
+  meta.append(disc, side, elo);
+  who.append(nrow, meta);
+  const clock = h("time", "clock");
+  el.append(ava, who, clock);
+  return { el, ava, name, disc, side, elo, clock, base: null, at: null, run: false };
+}
+function makeCard() {
+  const root = h("article", "card");
+  const head = h("header", "card-head"), title = h("h2"), tc = h("span", "tc");
+  head.append(title, tc);
+  const result = h("div", "result"), rw = h("strong"), rt = h("span");
+  result.append(rw, rt);
+  result.hidden = true;
+  const opp = makePlayer(false), me = makePlayer(true);
+  const board = h("div", "board");
+  const foot = h("details", "foot"), sum = h("summary"), lml = h("span", "lml", "Последний ход"), lm = h("span", "lm"), more = h("span", "more", "Все ходы");
+  sum.append(lml, lm, more);
+  const list = h("ol", "moves");
+  foot.append(sum, list);
+  root.append(head, result, opp.el, board, me.el, foot);
+  return { root, title, tc, result, rw, rt, opp, me, board, foot, lml, lm, more, list, code: null };
+}
+
+function sideName(first, variant) {   // первая сторона — белые; в английских цвета перевёрнуты (как на доске)
+  const white = ROTATED.indexOf(variant) >= 0 ? !first : first;
+  return white ? ["w", "белые"] : ["b", "чёрные"];
+}
+function fillPlayer(pl, person, first, variant, base, fallbackName) {
+  const p = person || {};
+  setAvatar(pl.ava, p.name || p.id ? p : { id: fallbackName, name: fallbackName }, base);
+  setText(pl.name, p.name || fallbackName);
+  const [dc, sn] = sideName(first, variant);
+  pl.disc.className = "disc " + dc;
+  setText(pl.side, sn);
+  setText(pl.elo, p.elo != null ? "Эло " + p.elo : "");
+}
+
+function fillBoard(card, code, plies) {
+  if (code === card.code) return;
+  card.code = code;
+  let pos = null;
+  try { pos = decode(code); } catch (e) { pos = null; }
+  if (!pos) {
+    card.board.replaceChildren(h("div", "nopos", "Позиция недоступна"));
+    setText(card.lm, "—");
+    card.list.replaceChildren();
+    card.pos = null;
+    return;
+  }
+  card.pos = pos;
+  card.board.replaceChildren(render(pos));
+  const n = pos.moves.length || plies || 0;
+  let last = "—";
+  if (pos.moves.length) last = pos.moves[pos.moves.length - 1];
+  else if (pos.lf && pos.lt) last = [pos.lf, pos.lt];
+  const flags = captureFlags(pos);
+  const jumpAt = (j) => (flags ? flags[j] : null);
+  if (last !== "—") last = moveText(last, pos.size, pos.moves.length ? jumpAt(pos.moves.length - 1) : null);
+  setText(card.lml, n ? "Ход " + n : "Последний ход");
+  setText(card.lm, last);
+  const items = [];
+  for (let i = 0; i < pos.moves.length; i += 2) {
+    const li = h("li");
+    li.append(h("span", "n", (i / 2 + 1) + "."));
+    for (const j of [i, i + 1]) {
+      const s = h("span", j === pos.moves.length - 1 ? "cur" : "");
+      if (j < pos.moves.length) moveText(pos.moves[j], pos.size, jumpAt(j)).split(":").forEach((part, k) => { if (k) s.append(":", h("wbr")); s.append(part); });
+      li.append(s);
+    }
+    items.push(li);
+  }
+  if (!items.length) items.push(h("li", "none", n ? "Список ходов не передан, известен только последний ход." : "Ходов ещё не было."));
+  card.list.replaceChildren(...items);
+}
+
+// ---------- состояние ----------
+const S = { src: null, liveUrl: null, base: null, timer: null, fails: 0, apiAt: 0, skew: 0, rtt: Infinity, ok: false, had: false, cards: new Map(), snap: null, idle: new Map(), err: "" };
+const $id = (id) => document.getElementById(id);
+
+function updateCard(card, g) {
+  card.game = g;
+  const variant = g.variant || (card.pos && card.pos.variant) || "";
+  setText(card.title, g.mode_name || NAMES[variant] || g.mode || "Партия");
+  const ended = g.status === "ended";
+  setText(card.tc, g.tc || "");
+  card.result.hidden = !ended;
+  if (ended) {
+    card.result.className = "result " + (RESULTS[g.result] ? g.result : "draw");
+    setText(card.rw, RESULTS[g.result] || "Партия окончена");
+    setText(card.rt, g.result_text || "");
+  }
+  fillBoard(card, g.code, g.plies);
+  const myWhite = typeof g.my_white === "boolean" ? g.my_white : card.pos ? card.pos.myWhite : true;
+  fillPlayer(card.me, g.acct, myWhite, variant, S.base, "Бот");
+  fillPlayer(card.opp, g.opp, !myWhite, variant, S.base, "Соперник");
+  const c = g.clock || {};
+  const run = ended ? null : c.running;
+  const noClock = typeof c.me_ms !== "number" && typeof c.opp_ms !== "number";   // времени нет вовсе — часы не рисуем
+  for (const [pl, key, who] of [[card.me, "me_ms", "me"], [card.opp, "opp_ms", "opp"]]) {
+    pl.ms = typeof c[key] === "number" ? c[key] : null;
+    pl.at = typeof c.at === "number" ? c.at : null;
+    pl.run = run === who && pl.ms != null && pl.at != null;
+    pl.clock.hidden = noClock;
+    setCls(pl.el, "turn", !ended && g.to_move === who);
+  }
+  tickCard(card);
+}
+function tickCard(card) {
+  const now = Date.now() + S.skew;
+  for (const pl of [card.me, card.opp]) {
+    if (pl.clock.hidden) continue;
+    const left = pl.ms == null ? null : pl.run ? pl.ms - (now - pl.at) : pl.ms;
+    setText(pl.clock, fmtClock(left));
+    setCls(pl.clock, "none", left == null);
+    setCls(pl.clock, "run", pl.run);
+    setCls(pl.clock, "low", left != null && left < LOW_MS);
+  }
+}
+function tick() { for (const card of S.cards.values()) if (card.game) tickCard(card); }
+
+function showSnapshot(code) {
+  let pos;
+  try { pos = decode(code); } catch (e) { return false; }   // в Telegram в hash лежит tgWebAppData — не позиция, молча живой режим
+  if (S.snap || S.cards.size) return true;
+  const card = makeCard();
+  card.root.classList.add("snap");
+  setText(card.title, NAMES[pos.variant] || pos.variant);
+  setText(card.tc, "Снимок");
+  card.me.el.classList.add("notag");
+  fillBoard(card, code, pos.moves.length);
+  fillPlayer(card.me, null, pos.myWhite, pos.variant, null, "Бот");
+  fillPlayer(card.opp, null, !pos.myWhite, pos.variant, null, "Соперник");
+  card.me.clock.hidden = card.opp.clock.hidden = true;
+  S.snap = card;
+  $id("games").appendChild(card.root);
+  return true;
+}
+
+function setLive(kind, text) {
+  const l = $id("live");
+  l.className = "live " + kind;
+  setText($id("liveText"), text);
+}
+function setState(kind, title, text, retry) {
+  const st = $id("state");
+  if (!kind) { st.hidden = true; return; }
+  st.hidden = false;
+  setCls(st, "compact", kind === "compact");
+  setText($id("stateTitle"), title);
+  setText($id("stateText"), text);
+  $id("retry").hidden = !retry;
+}
+
+function renderLive(d) {
+  S.ok = true; S.had = true;
+  const games = (d.games || []).filter((g) => g && g.acct);
+  const box = $id("games");
+  const seen = new Set();
+  games.sort((a, b) => String(a.acct.id).localeCompare(String(b.acct.id)) || (a.started_at || 0) - (b.started_at || 0));
+  games.forEach((g, i) => {
+    const key = g.acct.id + ":" + (g.started_at || "");
+    seen.add(key);
+    let card = S.cards.get(key);
+    if (!card) { card = makeCard(); S.cards.set(key, card); }
+    card.root.classList.remove("stale");
+    updateCard(card, g);
+    if (box.children[i] !== card.root) box.insertBefore(card.root, box.children[i] || null);
+  });
+  for (const [key, card] of S.cards) if (!seen.has(key)) { card.root.remove(); S.cards.delete(key); }
+  if (games.length && S.snap) { S.snap.root.remove(); S.snap = null; }
+  if (games.length) setState(null);
+  else if (S.snap) setState("compact", "Сейчас партий нет", "Показан снимок позиции из ссылки.", false);
+  else setState("full", "Сейчас партий нет", "Когда бот сядет за доску, партия появится здесь сама.", false);
+  renderIdle(d.idle || []);
+  const playing = games.filter((g) => g.status !== "ended").length;
+  setLive("ok", playing ? "Идёт: " + plural(playing, "партия", "партии", "партий") : "На связи с мостом");
+}
+function renderIdle(list) {
+  const ul = $id("idleList"), seen = new Set();
+  list.filter((x) => x && x.acct).forEach((x, i) => {
+    const id = String(x.acct.id);
+    seen.add(id);
+    let it = S.idle.get(id);
+    if (!it) {
+      const li = h("li"), ava = h("span", "ava"), nm = h("span", "nm"), el = h("span", "el"), st = h("span", "st");
+      li.append(ava, nm, el, st);
+      it = { li, ava, nm, el, st };
+      S.idle.set(id, it);
+    }
+    setAvatar(it.ava, x.acct, S.base);
+    setText(it.nm, x.acct.name || id);
+    setText(it.el, x.acct.elo != null ? x.acct.elo : "");
+    setText(it.st, x.state || "");
+    if (ul.children[i] !== it.li) ul.insertBefore(it.li, ul.children[i] || null);
+  });
+  for (const [id, it] of S.idle) if (!seen.has(id)) { it.li.remove(); S.idle.delete(id); }
+  $id("idle").hidden = !S.idle.size;
+}
+function renderFail(e) {
+  S.ok = false;
+  const why = e && e.kind === "find" ? "Адрес моста не найден" : "Мост не отвечает";
+  const when = S.fails < 3 ? "Пробуем снова через пару секунд." : "Пробуем снова каждые " + Math.round(nextDelay() / 1000) + " с.";
+  setLive("bad", "Нет связи с мостом");
+  if (S.cards.size) {
+    const now = Date.now() + S.skew;
+    for (const card of S.cards.values()) {
+      card.root.classList.add("stale");
+      for (const pl of [card.me, card.opp]) if (pl.run) { pl.ms = Math.max(0, pl.ms - (now - pl.at)); pl.run = false; }   // замереть на показанном
+    }
+    tick();
+    setState("compact", why, "На экране последние полученные данные. " + when, true);
+  } else if (S.snap) {
+    setState("compact", why, "Показан снимок позиции из ссылки. " + when, true);
+  } else {
+    setState("full", "Мост недоступен", why + ": страница не получила список партий. " + when, true);
+  }
+}
+
+// ---------- сеть ----------
+async function getJSON(url, ms) {
+  const ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const t = ctl ? setTimeout(() => ctl.abort(), ms) : null;
+  try {
+    const r = await fetch(url, { cache: "no-store", signal: ctl ? ctl.signal : undefined });   // без своих заголовков — без preflight
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    return await r.json();
+  } finally { if (t) clearTimeout(t); }
+}
+const goodUrl = (u) => typeof u === "string" && (/^https:\/\/[^\s/]+/.test(u) || /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/?$/.test(u));   // http — только локальный стенд
+async function discover() {
+  try {
+    const j = await getJSON("./endpoint.json?t=" + Date.now(), 5000);
+    if (j && goodUrl(j.url)) return j.url.replace(/\/+$/, "");
+  } catch (e) { /* нет файла рядом — спросим GitHub */ }
+  if (Date.now() - S.apiAt > 60000) {   // GitHub API без токена — не чаще раза в минуту
+    S.apiAt = Date.now();
+    try {
+      const r = await getJSON(GH_ENDPOINT, 6000);
+      const j = JSON.parse(atob(String(r.content || "").replace(/\s+/g, "")));
+      if (j && goodUrl(j.url)) return j.url.replace(/\/+$/, "");
+    } catch (e) { /* ниже — ошибка обнаружения */ }
+  }
+  const err = new Error("адрес моста не найден");
+  err.kind = "find";
+  throw err;
+}
+function nextDelay() { return S.fails < 3 ? POLL_MS : Math.min(15000, POLL_MS * S.fails); }
+function schedule(ms) { clearTimeout(S.timer); if (!document.hidden) S.timer = setTimeout(poll, ms); }
+async function poll() {
+  clearTimeout(S.timer);
+  if (document.hidden || S.busy) return;
+  S.busy = true;
+  try {
+    if (!S.liveUrl) {
+      S.liveUrl = S.src ? new URL(S.src, location.href).href : (await discover()) + "/live.json";
+      S.base = new URL(".", S.liveUrl).href;
+    }
+    const t0 = Date.now();
+    const d = await getJSON(S.liveUrl, 6000);
+    const t1 = Date.now();
+    if (!d || !Array.isArray(d.games)) throw new Error("ответ моста не по формату");
+    S.rtt *= 1.05;   // сдвиг часов Mac относительно телефона — по самому быстрому ответу (задержка туннеля плавает), раз в несколько опросов пересматривается
+    if (typeof d.now === "number" && t1 - t0 <= S.rtt) { S.rtt = t1 - t0; S.skew = d.now - (t0 + t1) / 2; }
+    S.fails = 0;
+    renderLive(d);
+  } catch (e) {
+    S.fails++;
+    if (!S.src && S.fails % 3 === 0) S.liveUrl = null;   // адрес туннеля мог смениться — перечитать endpoint.json
+    renderFail(e);
+  } finally {
+    S.busy = false;
+    schedule(nextDelay());
+  }
+}
+
+// ---------- Telegram и тема ----------
+function hashParams() { try { return new URLSearchParams(location.hash.replace(/^#/, "")); } catch (e) { return new URLSearchParams(); } }
+function codeFromUrl() {
+  const q = new URLSearchParams(location.search);
+  let c = q.get("tgWebAppStartParam") || q.get("p");
+  if (c) return c;
+  const raw = location.hash.replace(/^#/, "");
+  if (/tgWebApp/.test(raw)) {
+    try { const d = hashParams().get("tgWebAppData"); return (d && new URLSearchParams(d).get("start_param")) || ""; } catch (e) { return ""; }
+  }
+  try { return decodeURIComponent(raw); } catch (e) { return raw; }
+}
+function applyTheme(tg) {
+  const root = document.documentElement, q = new URLSearchParams(location.search);
+  const forced = q.get("theme");
+  let t = tg && tg.themeParams && Object.keys(tg.themeParams).length ? tg.themeParams : null;
+  if (!t) { try { t = JSON.parse(hashParams().get("tgWebAppThemeParams") || "null"); } catch (e) { t = null; } }
+  if (forced === "dark" || forced === "light") root.dataset.theme = forced;
+  else if (tg && tg.colorScheme) root.dataset.theme = tg.colorScheme;
+  if (!t || forced) return;
+  const map = { "--bg": t.secondary_bg_color || t.bg_color, "--surface": t.section_bg_color || t.bg_color, "--ink": t.text_color, "--muted": t.hint_color, "--bot": t.accent_text_color || t.link_color };
+  for (const k in map) if (map[k]) root.style.setProperty(k, map[k]);
+}
+function initTelegram() {   // скрипт Telegram грузим только внутри Telegram и без блокировки страницы
+  const inside = /tgWebApp/.test(location.hash + location.search) || typeof window.TelegramWebviewProxy !== "undefined";
+  if (!inside) return;
+  const s = document.createElement("script");
+  s.src = "https://telegram.org/js/telegram-web-app.js";
+  s.async = true;
+  s.onload = () => {
+    const tg = window.Telegram && window.Telegram.WebApp;
+    if (!tg) return;
+    try { tg.ready(); tg.expand(); applyTheme(tg); tg.onEvent("themeChanged", () => applyTheme(tg)); } catch (e) { /* старый клиент */ }
+    const sp = tg.initDataUnsafe && tg.initDataUnsafe.start_param;
+    if (sp && !S.cards.size) showSnapshot(sp);
+  };
+  document.head.appendChild(s);
+}
+
+function show() {
+  applyTheme(null);
+  initTelegram();
+  const q = new URLSearchParams(location.search);
+  S.src = q.get("src");
+  const code = codeFromUrl();
+  if (code && showSnapshot(code)) setLive("", "Подключение к мосту…");
+  $id("retry").addEventListener("click", () => { S.fails = 0; if (!S.src) S.liveUrl = null; S.apiAt = 0; setLive("", "Подключение к мосту…"); poll(); });
+  document.addEventListener("visibilitychange", () => { if (document.hidden) clearTimeout(S.timer); else poll(); });
+  setInterval(tick, 200);
+  poll();
 }
 if (typeof module !== "undefined") module.exports = { decode, darkSquares }; else show();
 </script>
