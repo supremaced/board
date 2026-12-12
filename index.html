@@ -97,6 +97,11 @@
   .board .hl { fill: var(--hl); } .board .co { fill: var(--coord); font: 600 13px system-ui, sans-serif; }
   .board .num { fill: rgba(255, 255, 255, .55); font: 500 10px system-ui, sans-serif; }
   .board .arrow { stroke: var(--arrow); stroke-width: 6; stroke-linecap: round; }
+  .board .marks { transition: opacity .22s ease-out; }
+  .board .marks.off { opacity: 0; transition-duration: .12s; }
+  .board .crown-in { transform-box: fill-box; transform-origin: center; animation: crown-in .3s cubic-bezier(.3, 1.35, .5, 1) both; }
+  @keyframes crown-in { from { opacity: 0; transform: scale(.4); } to { opacity: 1; transform: none; } }
+  @media (prefers-reduced-motion: reduce) { .board .marks { transition: none; } .board .crown-in { animation: none; } }
   .board .nopos { padding: 40px 12px; text-align: center; color: var(--muted); border: 1.5px dashed var(--line); border-radius: 10px; }
 
   .foot { margin: 2px -12px 0; border-top: 1px solid var(--line); }
@@ -269,57 +274,266 @@ function plural(n, one, few, many) {
 }
 
 // ---------- доска ----------
-function render(pos) {
-  const { size, pieces, lf, lt } = pos;
-  const swap = ROTATED.indexOf(pos.variant) >= 0;
-  const cell = 56, m = size === 10 ? 12 : 22, W = size * cell + 2 * m;
-  const NS = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(NS, "svg");
-  const el = (t, a, p) => { const e = document.createElementNS(NS, t); for (const k in a) e.setAttribute(k, a[k]); (p || svg).appendChild(e); return e; };
-  svg.setAttribute("viewBox", "0 0 " + W + " " + W);
-  svg.setAttribute("role", "img");
-  svg.setAttribute("aria-label", "Позиция на доске " + size + "×" + size);
-  el("rect", { x: 0, y: 0, width: W, height: W, rx: 10, class: "fr" });
+// Доска — статичный SVG на карточку (пересоздаётся только при смене размера, стороны или варианта) и слои:
+// подсветка последнего хода, шашки, стрелка. Шашка — <g> с transform="translate(x y)" вокруг (0,0), внутри — <g>
+// для scale и opacity; элементы шашек переиспользуются: place() сверяет их с позицией, ходы проигрываются анимацией.
+const SVGNS = "http://www.w3.org/2000/svg";
+const SWAPC = { w: "b", b: "w", W: "B", B: "W" };
+const CELL = 56;
+function svgEl(t, a, p) { const e = document.createElementNS(SVGNS, t); for (const k in a) e.setAttribute(k, a[k]); if (p) p.appendChild(e); return e; }
+function geom(pos) {
+  const size = pos.size, cell = CELL, m = size === 10 ? 12 : 22, swap = ROTATED.indexOf(pos.variant) >= 0;
   const col = (f) => pos.myWhite ? f : size - 1 - f;               // бот снизу
   const row = (r) => pos.myWhite ? size - r : r - 1;               // r — номер горизонтали 1..size
-  for (let r = 1; r <= size; r++) for (let f = 0; f < size; f++) {
-    const x = m + col(f) * cell, y = m + row(r) * cell;
-    const dark = (f + r) % 2 === 1;
-    const sq = String.fromCharCode(97 + f) + r;
-    el("rect", { x, y, width: cell, height: cell, class: dark ? "d" : "l" });
-    if (sq === lf || sq === lt) el("rect", { x, y, width: cell, height: cell, class: "hl" });
-    if (size === 10 && dark) el("text", { x: x + 4, y: y + 12, class: "num" }).textContent = sqName(sq, size);
-  }
+  const center = (sq) => [m + col(sq.charCodeAt(0) - 97) * cell + cell / 2, m + row(parseInt(sq.slice(1), 10)) * cell + cell / 2];
+  return { size, cell, m, W: size * cell + 2 * m, col, row, center, swap, key: size + "|" + pos.myWhite + "|" + swap };
+}
+function makeBoard(pos) {
+  const g = geom(pos), { size, cell, m, W, col, row } = g;
+  const svg = svgEl("svg", { viewBox: "0 0 " + W + " " + W, role: "img", "aria-label": "Позиция на доске " + size + "×" + size });
+  svgEl("rect", { x: 0, y: 0, width: W, height: W, rx: 10, class: "fr" }, svg);
+  for (let r = 1; r <= size; r++) for (let f = 0; f < size; f++)
+    svgEl("rect", { x: m + col(f) * cell, y: m + row(r) * cell, width: cell, height: cell, class: (f + r) % 2 === 1 ? "d" : "l" }, svg);
+  const hl = svgEl("g", { class: "marks" }, svg);
+  if (size === 10) for (let r = 1; r <= size; r++) for (let f = 0; f < size; f++) if ((f + r) % 2 === 1)
+    svgEl("text", { x: m + col(f) * cell + 4, y: m + row(r) * cell + 12, class: "num" }, svg).textContent = sqName(String.fromCharCode(97 + f) + r, size);
   if (size !== 10) for (let i = 0; i < size; i++) {   // координаты
     const fx = m + col(i) * cell + cell / 2, ry = m + row(i + 1) * cell + cell / 2;
-    el("text", { x: fx, y: W - 6, "text-anchor": "middle", class: "co" }).textContent = String.fromCharCode(97 + i);
-    el("text", { x: m / 2, y: ry + 5, "text-anchor": "middle", class: "co" }).textContent = String(i + 1);
+    svgEl("text", { x: fx, y: W - 6, "text-anchor": "middle", class: "co" }, svg).textContent = String.fromCharCode(97 + i);
+    svgEl("text", { x: m / 2, y: ry + 5, "text-anchor": "middle", class: "co" }, svg).textContent = String(i + 1);
   }
-  const center = (sq) => [m + col(sq.charCodeAt(0) - 97) * cell + cell / 2, m + row(parseInt(sq.slice(1), 10)) * cell + cell / 2];
-  for (const sq in pieces) {
-    let p = pieces[sq];
-    if (swap) p = { w: "b", b: "w", W: "B", B: "W" }[p];
-    const [cx, cy] = center(sq), R = cell * 0.38;
-    const white = p.toLowerCase() === "w";
-    el("circle", { cx, cy: cy + 2.5, r: R, fill: "rgba(0,0,0,.35)" });
-    el("circle", { cx, cy, r: R, fill: white ? "url(#pw)" : "url(#pb)", stroke: white ? "#7a6a50" : "#000", "stroke-width": 1.5 });
-    el("circle", { cx, cy, r: R * 0.62, fill: "none", stroke: white ? "rgba(120,100,70,.55)" : "rgba(255,255,255,.22)", "stroke-width": 2 });
-    if (p === "W" || p === "B") {   // дамка — золотая корона
-      const s = R * 0.55, y0 = cy + s * 0.45;
-      const pts = [[-1, 0], [-1, -0.9], [-0.5, -0.35], [0, -1.05], [0.5, -0.35], [1, -0.9], [1, 0]].map(([a, b]) => (cx + a * s) + "," + (y0 + b * s)).join(" ");
-      el("polygon", { points: pts, fill: "#e6b422", stroke: "#8a6508", "stroke-width": 1.2, "stroke-linejoin": "round" });
+  const pcs = svgEl("g", {}, svg);
+  const arrow = svgEl("g", { class: "marks" }, svg);
+  return { svg, g, hl, pcs, arrow, at: new Map(), dying: new Set(), tw: new Set(), q: [], gen: 0, runGen: -1, pos: null };
+}
+function pieceLook(inner, p, swap, fresh) {
+  const v = swap ? SWAPC[p] : p, white = v.toLowerCase() === "w", R = CELL * 0.38;
+  inner.replaceChildren();
+  svgEl("circle", { cx: 0, cy: 2.5, r: R, fill: "rgba(0,0,0,.35)" }, inner);
+  svgEl("circle", { cx: 0, cy: 0, r: R, fill: white ? "url(#pw)" : "url(#pb)", stroke: white ? "#7a6a50" : "#000", "stroke-width": 1.5 }, inner);
+  svgEl("circle", { cx: 0, cy: 0, r: R * 0.62, fill: "none", stroke: white ? "rgba(120,100,70,.55)" : "rgba(255,255,255,.22)", "stroke-width": 2 }, inner);
+  if (v === "W" || v === "B") {   // дамка — золотая корона
+    const s = R * 0.55, y0 = s * 0.45;
+    const pts = [[-1, 0], [-1, -0.9], [-0.5, -0.35], [0, -1.05], [0.5, -0.35], [1, -0.9], [1, 0]].map(([a, b]) => (a * s).toFixed(2) + "," + (y0 + b * s).toFixed(2)).join(" ");
+    svgEl("polygon", { points: pts, fill: "#e6b422", stroke: "#8a6508", "stroke-width": 1.2, "stroke-linejoin": "round", class: fresh ? "crown-in" : "" }, inner);
+  }
+}
+function moveTo(o, x, y) { o.setAttribute("transform", "translate(" + x.toFixed(2) + " " + y.toFixed(2) + ")"); }
+function setPiece(bd, o, p, fresh) { if (o._p !== p) { o._p = p; pieceLook(o._in, p, bd.g.swap, fresh); } }
+function putPiece(bd, o, sq) { const [x, y] = bd.g.center(sq); moveTo(o, x, y); o._in.removeAttribute("transform"); o._in.removeAttribute("opacity"); }
+function newPiece(bd, sq, p) {
+  const o = svgEl("g", { class: "pc" }, bd.pcs);
+  o._in = svgEl("g", {}, o);
+  o._p = null;
+  setPiece(bd, o, p, false);
+  putPiece(bd, o, sq);
+  bd.at.set(sq, o);
+  return o;
+}
+function marks(bd, pos) {   // подсветка и стрелка последнего хода (взятие — ломаной по пути), остриё — у края фигуры
+  const { lf, lt } = pos, { cell, m, col, row, center } = bd.g;
+  bd.hl.replaceChildren();
+  bd.arrow.replaceChildren();
+  if (!lf || !lt) return;
+  for (const sq of lf === lt ? [lf] : [lf, lt])
+    svgEl("rect", { x: m + col(sq.charCodeAt(0) - 97) * cell, y: m + row(parseInt(sq.slice(1), 10)) * cell, width: cell, height: cell, class: "hl" }, bd.hl);
+  const lastPath = pos.moves.length ? pos.moves[pos.moves.length - 1] : null;
+  const path = lastPath && lastPath[0] === lf && lastPath[lastPath.length - 1] === lt ? lastPath : [lf, lt];
+  const pts = path.map(center);
+  const [x1, y1] = pts[pts.length - 2], [x2, y2] = pts[pts.length - 1];
+  const len = Math.hypot(x2 - x1, y2 - y1) || 1, cut = cell * 0.22;
+  pts[pts.length - 1] = [x2 - (x2 - x1) / len * cut, y2 - (y2 - y1) / len * cut];
+  svgEl("polyline", { points: pts.map((p) => p.join(",")).join(" "), fill: "none", class: "arrow", "stroke-linejoin": "round", "marker-end": "url(#ah)" }, bd.arrow);
+}
+function place(bd, pos, fresh) {   // мгновенно привести шашки к позиции (переиспользуя элементы), подсветку и стрелку — тоже
+  for (const o of bd.dying) o.remove();
+  bd.dying.clear();
+  const want = pos.pieces;
+  for (const [sq, o] of bd.at) if (!want[sq] || want[sq].toLowerCase() !== o._p.toLowerCase()) { o.remove(); bd.at.delete(sq); }   // другой цвет — новая шашка
+  for (const sq in want) {
+    const o = bd.at.get(sq);
+    if (!o) { newPiece(bd, sq, want[sq]); continue; }
+    setPiece(bd, o, want[sq], fresh);   // простая → дамка на том же поле: корона появляется
+    putPiece(bd, o, sq);
+  }
+  marks(bd, pos);
+  bd.hl.classList.remove("off");
+  bd.arrow.classList.remove("off");
+}
+
+// ---------- анимация ходов ----------
+// Новый код той же партии, ходы которого продолжают прежние, проигрывается: шашка едет по полям хода (взятие — по каждому
+// отрезку), побитые гаснут, корона — в конце хода, подсветка и стрелка — после очереди. Очередь не дольше ~2 с: лишние
+// ходы (кроме двух последних) применяются мгновенно, отрезки ускоряются. Остальное (первый показ, не продолжение,
+// скрытая вкладка, prefers-reduced-motion) — мгновенно через place().
+function bezier(x1, y1, x2, y2) {
+  const cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx, cy = 3 * y1, by = 3 * (y2 - y1) - cy, ay = 1 - cy - by;
+  const X = (s) => ((ax * s + bx) * s + cx) * s, Y = (s) => ((ay * s + by) * s + cy) * s;
+  return (t) => {
+    if (t <= 0) return 0;
+    if (t >= 1) return 1;
+    let lo = 0, hi = 1, s = t;
+    for (let i = 0; i < 24; i++) { if (X(s) < t) lo = s; else hi = s; s = (lo + hi) / 2; }
+    return Y(s);
+  };
+}
+const EASE = bezier(0.45, 0.05, 0.25, 1);
+const SEG_MS = 320, SEG_MIN = 150, QUEUE_MS = 1750, GAP_MS = 90;
+function motionOk() {
+  return !document.hidden && !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+}
+function tween(bd, ms, step, delay) {   // rAF; resolve(true) — доиграл, resolve(false) — отменён stopAnim
+  return new Promise((resolve) => {
+    const tw = { resolve };
+    bd.tw.add(tw);
+    let t0 = null;
+    const frame = (now) => {
+      if (!bd.tw.has(tw)) return;
+      if (t0 == null) t0 = now;
+      const p = Math.max(0, Math.min(1, (now - t0 - (delay || 0)) / ms));
+      step(p);
+      if (now - t0 < ms + (delay || 0)) requestAnimationFrame(frame);
+      else { bd.tw.delete(tw); resolve(true); }
+    };
+    requestAnimationFrame(frame);
+  });
+}
+function stopAnim(bd) {   // очередь и идущие отрезки — сбросить; доску после этого приводит place()
+  bd.gen++;
+  bd.q = [];
+  for (const tw of bd.tw) tw.resolve(false);
+  bd.tw.clear();
+}
+function finishAnim(bd) { if (bd.q.length || bd.tw.size || bd.runGen === bd.gen) { stopAnim(bd); if (bd.pos) place(bd, bd.pos, false); } }
+function simMoves(pieces, paths, size) {   // проиграть ходы от позиции: поля взятий по отрезкам, превращение; не сходится — null
+  const occ = Object.assign({}, pieces), out = [];
+  const fr = (s) => [s.charCodeAt(0) - 97, parseInt(s.slice(1), 10)];
+  for (const path of paths) {
+    if (path.length < 2 || path.some((s) => !s) || !occ[path[0]]) return null;
+    let p = occ[path[0]];
+    delete occ[path[0]];
+    const caps = [];
+    for (let i = 1; i < path.length; i++) {
+      const [f0, r0] = fr(path[i - 1]), [f1, r1] = fr(path[i]);
+      const df = Math.sign(f1 - f0), dr = Math.sign(r1 - r0);
+      if (!df && !dr) return null;
+      if (df && dr && Math.abs(f1 - f0) !== Math.abs(r1 - r0)) return null;   // по диагонали или (фризские) по прямой
+      const seg = [];
+      for (let f = f0 + df, r = r0 + dr; f !== f1 || r !== r1; f += df, r += dr) {
+        const s = String.fromCharCode(97 + f) + r;
+        if (!occ[s]) continue;
+        if (occ[s].toLowerCase() === p.toLowerCase()) return null;
+        seg.push(s);
+        delete occ[s];
+      }
+      caps.push(seg);
     }
+    const end = path[path.length - 1], er = fr(end)[1];
+    if (occ[end]) return null;
+    let promote = null;
+    if ((p === "w" && er === size) || (p === "b" && er === 1)) p = promote = p.toUpperCase();
+    occ[end] = p;
+    out.push({ path, caps, promote });
   }
-  if (lf && lt) {   // стрелка последнего хода (взятие — ломаной по пути), остриё — у края фигуры
-    const lastPath = pos.moves.length ? pos.moves[pos.moves.length - 1] : null;
-    const path = lastPath && lastPath[0] === lf && lastPath[lastPath.length - 1] === lt ? lastPath : [lf, lt];
-    const pts = path.map(center);
-    const [x1, y1] = pts[pts.length - 2], [x2, y2] = pts[pts.length - 1];
-    const len = Math.hypot(x2 - x1, y2 - y1) || 1, cut = cell * 0.22;
-    pts[pts.length - 1] = [x2 - (x2 - x1) / len * cut, y2 - (y2 - y1) / len * cut];
-    el("polyline", { points: pts.map((p) => p.join(",")).join(" "), fill: "none", class: "arrow", "stroke-linejoin": "round", "marker-end": "url(#ah)" });
+  return { moves: out, occ };
+}
+function planMoves(bd, old, pos, plies, oldPlies) {   // ходы от old до pos, если pos — продолжение той же партии; иначе null
+  if (!old || old.variant !== pos.variant || bd.g.key !== geom(pos).key) return null;
+  let paths = null;
+  const same = (a, b) => a.length === b.length && a.every((s, i) => s === b[i]);
+  if (pos.moves.length > old.moves.length && old.moves.every((mv, i) => same(mv, pos.moves[i]))) paths = pos.moves.slice(old.moves.length);
+  else if (!pos.moves.length && pos.lf && pos.lt && (plies == null || oldPlies == null || plies === oldPlies + 1)) paths = [[pos.lf, pos.lt]];   // длинная партия: ходов в коде нет — один отрезок по последнему ходу
+  if (!paths || !paths.length) return null;
+  const sim = simMoves(old.pieces, paths, pos.size);
+  if (!sim) return null;
+  const a = Object.keys(sim.occ), b = Object.keys(pos.pieces);
+  if (a.length !== b.length || a.some((s) => !pos.pieces[s] || pos.pieces[s].toLowerCase() !== sim.occ[s].toLowerCase())) return null;
+  return sim.moves;
+}
+function applyMove(bd, mv) {   // ход без анимации (догоняем очередь)
+  const o = bd.at.get(mv.path[0]);
+  bd.at.delete(mv.path[0]);
+  for (const seg of mv.caps) for (const s of seg) { const c = bd.at.get(s); if (c) { c.remove(); bd.at.delete(s); } }
+  const end = mv.path[mv.path.length - 1];
+  if (!o) return;
+  bd.at.set(end, o);
+  putPiece(bd, o, end);
+  if (mv.promote) setPiece(bd, o, mv.promote, false);
+}
+async function playMove(bd, mv, seg, fades) {
+  const o = bd.at.get(mv.path[0]);
+  if (!o) return false;
+  bd.at.delete(mv.path[0]);
+  bd.pcs.appendChild(o);   // едущая шашка — поверх остальных
+  const capEls = mv.caps.map((sqs) => sqs.map((s) => { const c = bd.at.get(s); bd.at.delete(s); if (c) bd.dying.add(c); return c; }).filter(Boolean));
+  const end = mv.path[mv.path.length - 1];
+  bd.at.set(end, o);
+  for (let i = 1; i < mv.path.length; i++) {
+    const [x0, y0] = bd.g.center(mv.path[i - 1]), [x1, y1] = bd.g.center(mv.path[i]);
+    const jump = capEls[i - 1].length > 0;
+    for (const c of capEls[i - 1]) {   // побитая гаснет, когда через неё перепрыгивают; доигрывает после отрезка
+      fades.push(tween(bd, seg * 0.55 + 140, (p) => {
+        const k = EASE(p);
+        c._in.setAttribute("opacity", (1 - k).toFixed(3));
+        c._in.setAttribute("transform", "scale(" + (1 - 0.25 * k).toFixed(3) + ")");
+      }, seg * 0.45).then((ok) => { if (ok) { c.remove(); bd.dying.delete(c); } }));
+    }
+    const ok = await tween(bd, seg, (p) => {
+      const e = EASE(p);
+      moveTo(o, x0 + (x1 - x0) * e, y0 + (y1 - y0) * e);
+      if (jump) o._in.setAttribute("transform", "scale(" + (1 + 0.08 * Math.sin(Math.PI * p)).toFixed(3) + ")");
+    });
+    if (!ok) return false;
   }
-  return svg;
+  o._in.removeAttribute("transform");
+  if (mv.promote) setPiece(bd, o, mv.promote, true);
+  return true;
+}
+function runQueue(bd) {
+  if (bd.runGen === bd.gen) return;   // уже идёт — новые ходы она возьмёт сама
+  const gen = bd.runGen = bd.gen;
+  playQueue(bd, gen).catch(() => { if (bd.gen === gen) finishAnim(bd); });
+}
+async function playQueue(bd, gen) {
+  bd.hl.classList.add("off");
+  bd.arrow.classList.add("off");
+  const fades = [];
+  for (;;) {
+    while (bd.q.length) {
+      if (!motionOk()) { finishAnim(bd); return; }
+      const mv = bd.q.shift();
+      if (bd.q.length >= 2) { applyMove(bd, mv); continue; }   // догоняем: проигрываем только два последних хода
+      const segs = bd.q.reduce((s, x) => s + x.path.length - 1, mv.path.length - 1);
+      const seg = Math.max(SEG_MIN, Math.min(SEG_MS, QUEUE_MS / segs));
+      const ok = await playMove(bd, mv, seg, fades);
+      if (bd.gen !== gen) return;
+      if (!ok) { finishAnim(bd); return; }   // доска разошлась с очередью — мгновенно к позиции
+      if (bd.q.length && (!await tween(bd, GAP_MS, () => {}) || bd.gen !== gen)) return;
+    }
+    await Promise.all(fades.splice(0));
+    if (bd.gen !== gen) return;
+    if (!bd.q.length) break;   // пока гасли побитые, пришёл новый опрос — играем дальше
+  }
+  bd.runGen = -1;
+  place(bd, bd.pos, true);   // сверка с позицией (корона после взятия с превращением посередине и т. п.); подсветка и стрелка проявляются
+}
+function showBoard(card, old, pos, plies, oldPlies) {
+  let bd = card.bd;
+  const moves = bd && bd.pos && motionOk() ? planMoves(bd, old, pos, plies, oldPlies) : null;
+  if (moves) {
+    bd.pos = pos;
+    bd.q.push(...moves);
+    runQueue(bd);
+    return;
+  }
+  if (bd && bd.g.key === geom(pos).key) stopAnim(bd);
+  else {
+    if (bd) stopAnim(bd);
+    bd = card.bd = makeBoard(pos);
+    card.board.replaceChildren(bd.svg);
+  }
+  bd.pos = pos;
+  place(bd, pos, false);
 }
 
 // ---------- DOM ----------
@@ -393,14 +607,17 @@ function fillBoard(card, code, plies) {
   let pos = null;
   try { pos = decode(code); } catch (e) { pos = null; }
   if (!pos) {
+    if (card.bd) { stopAnim(card.bd); card.bd = null; }
     card.board.replaceChildren(h("div", "nopos", "Позиция недоступна"));
     setText(card.lm, "—");
     card.list.replaceChildren();
     card.pos = null;
     return;
   }
+  const old = card.pos, oldPlies = card.plies;
   card.pos = pos;
-  card.board.replaceChildren(render(pos));
+  card.plies = plies;
+  showBoard(card, old, pos, plies, oldPlies);
   const n = pos.moves.length || plies || 0;
   let last = "—";
   if (pos.moves.length) last = pos.moves[pos.moves.length - 1];
@@ -518,7 +735,7 @@ function renderLive(d) {
     updateCard(card, g);
     if (box.children[i] !== card.root) box.insertBefore(card.root, box.children[i] || null);
   });
-  for (const [key, card] of S.cards) if (!seen.has(key)) { card.root.remove(); S.cards.delete(key); }
+  for (const [key, card] of S.cards) if (!seen.has(key)) { if (card.bd) stopAnim(card.bd); card.root.remove(); S.cards.delete(key); }
   if (games.length && S.snap) { S.snap.root.remove(); S.snap = null; }
   if (games.length) setState(null);
   else if (S.snap) setState("compact", "Сейчас партий нет", "Показан снимок позиции из ссылки.", false);
@@ -672,7 +889,7 @@ function show() {
   const code = codeFromUrl();
   if (code && showSnapshot(code)) setLive("", "Подключение к мосту…");
   $id("retry").addEventListener("click", () => { S.fails = 0; if (!S.src) S.liveUrl = null; S.apiAt = 0; setLive("", "Подключение к мосту…"); poll(); });
-  document.addEventListener("visibilitychange", () => { if (document.hidden) clearTimeout(S.timer); else poll(); });
+  document.addEventListener("visibilitychange", () => { if (document.hidden) { clearTimeout(S.timer); for (const c of [...S.cards.values(), S.snap]) if (c && c.bd) finishAnim(c.bd); } else poll(); });
   setInterval(tick, 200);
   poll();
 }
