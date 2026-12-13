@@ -274,7 +274,30 @@
 // Чужие строки — только textContent. Черновики — в sessionStorage, поле ввода не пересоздаётся.
 const GH_ENDPOINT = "https://api.github.com/repos/supremaced/board/contents/endpoint.json";
 const LOCAL = /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/;
-const MAX_LEN = 300;
+const MAX_LEN = 1000;   // всё сообщение; на сайт уходит частями по PART_MAX (как sitetext.py моста)
+const PART_MAX = 128;
+// Разбиение на части — тот же алгоритм, что split_site_text в sitetext.py (длина — единицы UTF-16, как .length на сайте): нужен только для «Уйдёт N сообщениями».
+function splitSite(text) {
+  text = (text || "").trim();
+  const parts = [];
+  while (text) {
+    if (text.length <= PART_MAX) { parts.push(text); break; }
+    let n = PART_MAX;
+    const hi = text.charCodeAt(n - 1);
+    if (hi >= 0xD800 && hi <= 0xDBFF) n -= 1;
+    const win = text.slice(0, n + 1);
+    let sp = 0;
+    if (text.length > n && /\s/.test(win[n])) sp = n;
+    else for (let k = n - 1; k >= 1; k--) if (/\s/.test(win[k])) { sp = k; break; }
+    let se = 0;
+    for (let k = n - 1; k >= 0; k--) if (".!?…".includes(win[k]) && k + 1 < win.length && /\s/.test(win[k + 1])) { se = k + 1; break; }
+    const cut = se * 2 >= n ? se : (sp || n);
+    const part = text.slice(0, cut).trim();
+    text = text.slice(cut).trim();
+    if (part) parts.push(part);
+  }
+  return parts;
+}
 const ST = { ok: "✓", sent: "⏳", unconf: "⚠️" };
 const ST_TITLE = { ok: "Доставлено на сайт", sent: "Отправляется", unconf: "Сайт не подтвердил" };
 const S = { api: null, init: "", tg: null, me: null, accts: [], photos: new Map(), avFail: new Map(), avOk: new Set(), games: [], gh: "", skew: 0, gCollapsed: false, gOpen: false, gSig: "", gSeq: 0, gAt: 0, tab: "public", dlg: null,
@@ -792,10 +815,12 @@ function renderComposer() {
   const t = $("text"), n = fullText().length, a = S.accts.find((x) => x.uid === sender());
   const lim = limitText(a);
   const c = $("count");
-  c.textContent = n > MAX_LEN - 60 ? n + "/" + MAX_LEN : ""; c.className = "count" + (n > MAX_LEN ? " over" : "");
+  const np = n > PART_MAX ? splitSite(fullText()).length : 1;
+  c.textContent = n > PART_MAX ? n + "/" + MAX_LEN : ""; c.className = "count" + (n > MAX_LEN ? " over" : "");
   const nt = $("note");
-  if (n > MAX_LEN) { nt.textContent = "Сайт принимает до " + MAX_LEN + " символов — сократите на " + (n - MAX_LEN); nt.className = "note warn"; }
+  if (n > MAX_LEN) { nt.textContent = "Длинное сообщение — до " + MAX_LEN + " символов, сократите на " + (n - MAX_LEN); nt.className = "note warn"; }
   else if (lim) { nt.textContent = lim; nt.className = "note warn"; }
+  else if (np > 1) { nt.textContent = "Уйдёт " + np + " сообщениями"; nt.className = "note"; }
   else if (S.noteMsg && Date.now() < S.noteUntil) { nt.textContent = S.noteMsg.msg; nt.className = "note" + (S.noteMsg.warn ? " warn" : ""); }
   else if (S.dlg) { nt.textContent = ""; }
   else { nt.textContent = a ? "Пишете в общий чат от " + a.name : ""; nt.className = "note"; }
