@@ -417,6 +417,7 @@ function gate(kind, extra) {
 
 // ---- общий чат
 function nearBottom() { const s = $("scroll"); return s.scrollHeight - s.scrollTop - s.clientHeight < 90; }
+function feedView() { return !!S.dlg || S.tab === "public"; }   // лента (общий чат, переписка) держится внизу, список личных — нет
 function toBottom() { const s = $("scroll"); s.scrollTop = s.scrollHeight; S.atBottom = true; S.newCount = 0; $("pill").hidden = true; }
 function pillShow() {
   const n = ++S.newCount, p = $("pill");
@@ -777,7 +778,7 @@ function showView() {
     const sub = $("dsub"); sub.textContent = ""; sub.appendChild(piece(S.dlg.acct)); sub.appendChild(document.createTextNode("через " + acctName(S.dlg.acct)));
     renderDialog();
   } else if (S.tab === "public") { renderPublic(); requestAnimationFrame(toBottom); }
-  else renderList();
+  else { renderList(); S.atBottom = false; $("scroll").scrollTop = 0; }   // список личных — сверху, лента его вниз не тянет
   loadDraft(); renderReply(); renderComposer(); renderGames();
   if (needGames() && S.api && Date.now() - S.gAt > 3000) refreshGames();   // вернулись к виду с панелью — обновить, если давно не опрашивали
 }
@@ -964,19 +965,24 @@ function boot(tg) {
   for (const b of document.querySelectorAll(".tabs button")) b.addEventListener("click", () => { S.tab = b.dataset.tab; S.dlg = null; showView(); });
   $("back").addEventListener("click", closeDialog);
   $("pill").addEventListener("click", toBottom);
+  $("pieces").addEventListener("wheel", (e) => {   // колесо мыши листает аккаунты вбок
+    const b = $("pieces"), d = Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : 0;
+    if (!d || b.scrollWidth <= b.clientWidth) return;
+    e.preventDefault(); b.scrollLeft += e.deltaMode === 1 ? d * 30 : d;
+  }, { passive: false });
   $("scroll").addEventListener("scroll", () => { S.atBottom = nearBottom(); if (S.atBottom) { $("pill").hidden = true; S.newCount = 0; } }, { passive: true });
-  if (window.ResizeObserver) new ResizeObserver(() => { if (S.atBottom) { const s = $("scroll"); s.scrollTop = s.scrollHeight; } }).observe($("scroll"));   // композер вырос — лента остаётся внизу
+  if (window.ResizeObserver) new ResizeObserver(() => { if (S.atBottom && feedView()) { const s = $("scroll"); s.scrollTop = s.scrollHeight; } }).observe($("scroll"));   // композер вырос — лента остаётся внизу
   const vv = window.visualViewport;   // клавиатура: высота страницы = видимая область
   if (vv) {   // iOS: клавиатура уменьшает видимую область и сдвигает её — приложение (position: fixed) повторяет видимую область
     const fit = () => {
       if (vv.scale > 1.01) return;
       const st = document.documentElement.style;
       st.setProperty("--vvh", Math.round(vv.height) + "px"); st.setProperty("--vvt", Math.round(Math.max(0, vv.offsetTop)) + "px");
-      if (S.atBottom) { const s = $("scroll"); s.scrollTop = s.scrollHeight; }
+      if (S.atBottom && feedView()) { const s = $("scroll"); s.scrollTop = s.scrollHeight; }
     };
     vv.addEventListener("resize", fit); vv.addEventListener("scroll", fit); fit();
   }
-  const typing = (on) => { $("app").classList.toggle("typing", on); if (S.atBottom) requestAnimationFrame(() => { const s = $("scroll"); s.scrollTop = s.scrollHeight; }); };
+  const typing = (on) => { $("app").classList.toggle("typing", on); if (S.atBottom && feedView()) requestAnimationFrame(() => { const s = $("scroll"); s.scrollTop = s.scrollHeight; }); };
   $("text").addEventListener("focus", () => typing(true));
   $("text").addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== $("text")) typing(false); }, 120));
   $("send").addEventListener("pointerdown", (e) => e.preventDefault());   // нажатие на «Отправить» не снимает фокус с поля: клавиатура не прячется, кнопка не уезжает из-под пальца
