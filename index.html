@@ -114,12 +114,21 @@
   .foot .more { margin-left: auto; color: var(--bot); white-space: nowrap; }
   .foot .more::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 7px; border: solid currentColor; border-width: 0 1.6px 1.6px 0; transform: translateY(-3px) rotate(45deg); transition: transform .2s; }
   .foot[open] .more::after { transform: translateY(0) rotate(-135deg); }
-  .moves { list-style: none; margin: 0; padding: 0 14px 14px; column-width: 150px; column-gap: 22px; font-size: 14px; font-variant-numeric: tabular-nums; }
-  .moves li { display: flex; gap: 8px; padding: 2px 0; break-inside: avoid; }
-  .moves li > span { flex: 1 1 0; min-width: 0; }
-  .moves .n { flex: none; width: 2.1em; color: var(--muted); }
+  /* список ходов: полный ход в строке, справа от каждого полухода — сколько думал ходивший; длинный список прокручивается */
+  .moves { list-style: none; margin: 0; padding: 0 14px 12px; max-height: 264px; overflow-y: auto; overscroll-behavior: contain; font-size: 14px; font-variant-numeric: tabular-nums; }
+  .moves li { display: grid; grid-template-columns: 2.3em minmax(0, 1fr) 4.2em minmax(0, 1fr) 4.2em; column-gap: 6px; align-items: baseline; padding: 2px 0; }
+  .moves .n { color: var(--muted); }
+  .moves .mv { min-width: 0; overflow-wrap: anywhere; }
+  .moves .tt { color: var(--muted); font-size: 12.5px; text-align: right; padding-right: 8px; }
+  .moves .tt.long { color: var(--ink); font-weight: 600; }
   .moves .cur { color: var(--bot); font-weight: 650; }
-  .moves .none { display: block; color: var(--muted); }
+  .moves .none { display: block; color: var(--muted); padding: 2px 0 6px; }
+
+  /* подпись последнего проигранного полухода: кто, какой ход, сколько думал; высота постоянная — мини-доска не прыгает */
+  .think { display: flex; align-items: center; gap: 7px; height: 28px; margin: 4px 2px 0; font-size: 13.5px; color: var(--muted); white-space: nowrap; overflow: hidden; font-variant-numeric: tabular-nums; }
+  .think[hidden] { display: flex; visibility: hidden; }
+  .think .tmv { color: var(--ink); font-weight: 650; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .think .tval:not(:empty) { margin-left: auto; flex: none; padding: 2px 9px; border-radius: 999px; color: var(--ink); background: color-mix(in srgb, var(--signal) 22%, transparent); font-weight: 600; }
 
   .state { text-align: center; padding: 44px 20px 40px; background: var(--surface); border-radius: 20px; box-shadow: var(--shadow); margin-bottom: 18px; }
   .state[hidden] { display: none; }
@@ -180,6 +189,7 @@ const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 const ROTATED = ["american"];
 const NAMES = { russian: "Русские шашки", international: "Международные шашки", american: "Английские шашки", diagonal: "Диагональные шашки", giveaway: "Поддавки", frisian: "Фризские шашки" };
 const POLL_MS = 2500;
+const POLL_FAST_MS = 1000;   // идёт партия: снимок моста и так не чаще раза в секунду
 const LOW_MS = 20000;
 const GH_ENDPOINT = "https://api.github.com/repos/supremaced/board/contents/endpoint.json";
 const RESULTS = { win: "Победа", loss: "Поражение", draw: "Ничья" };
@@ -361,11 +371,12 @@ function place(bd, pos, fresh) {   // мгновенно привести шаш
   bd.arrow.classList.remove("off");
 }
 
-// ---------- анимация ходов ----------
-// Новый код той же партии, ходы которого продолжают прежние, проигрывается: шашка едет по полям хода (взятие — по каждому
-// отрезку), побитые гаснут, корона — в конце хода, подсветка и стрелка — после очереди. Очередь не дольше ~2 с: лишние
-// ходы (кроме двух последних) применяются мгновенно, отрезки ускоряются. Остальное (первый показ, не продолжение,
-// скрытая вкладка, prefers-reduced-motion) — мгновенно через place().
+// ---------- воспроизведение ходов ----------
+// Доска отстаёт от моста на буфер RP.DELAY_MS и играет полуходы в их настоящем темпе (planReplay): шашка едет по полям хода
+// (взятие — по каждому отрезку), побитые гаснут, корона — в конце хода; после хода — сверка с позицией этого полухода
+// (place), подсветка «откуда — куда» и стрелка, подпись «думал N,N с». Пути полуходов — из tail моста, списка ходов в коде или
+// (один полуход) из последнего хода. Не сошлось, не продолжение, скрытая вкладка — мгновенно к последней позиции.
+// prefers-reduced-motion — полуходы ставятся без анимации, но в том же темпе.
 function bezier(x1, y1, x2, y2) {
   const cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx, cy = 3 * y1, by = 3 * (y2 - y1) - cy, ay = 1 - cy - by;
   const X = (s) => ((ax * s + bx) * s + cx) * s, Y = (s) => ((ay * s + by) * s + cy) * s;
@@ -378,7 +389,61 @@ function bezier(x1, y1, x2, y2) {
   };
 }
 const EASE = bezier(0.45, 0.05, 0.25, 1);
-const SEG_MS = 320, SEG_MIN = 150, QUEUE_MS = 1750, GAP_MS = 90;
+// <pure-replay>
+// Планировщик воспроизведения — чистая функция без DOM и таймеров (node-тест tests/board_replay_test.js). Время — мс по часам
+// моста. Полуход играется в момент t + DELAY_MS (буфер на опрос и снимок моста). Анимация не успевает до следующего — тот ждёт
+// её конца (доска отстаёт), при отставании больше CATCH_MS отрезки короче — доска нагоняет на ближайшей паузе. Полуход без t
+// (старый мост, восстановленная история) — сразу, как дойдёт очередь. Отставание больше JUMP_LAG_MS или просроченных полуходов
+// больше JUMP_N (вкладка была скрыта, вход посреди партии) — перескок: всё, кроме KEEP последних, ставится мгновенно, последние
+// доигрываются в темпе партии (паузы не длиннее MAX_PAUSE_MS) через LEAD_MS от «сейчас». Уже назначенные полуходы (at) не двигаются.
+const RP = { DELAY_MS: 3000, SEG_MS: 320, SEG_FAST: 170, GAP_MS: 90, CATCH_MS: 1000, JUMP_LAG_MS: 15000, JUMP_N: 10, KEEP: 3, MAX_PAUSE_MS: 2000, LEAD_MS: 300 };
+function moveDur(segs, seg) { return Math.max(1, segs || 1) * seg + RP.GAP_MS; }
+function planReplay(free, plies, now, opt) {
+  // free — когда доска освободится (конец идущего хода, 0 — свободна); plies — ещё не начатые полуходы по порядку:
+  // {ply, t: мс|null, segs: отрезков хода, at?, seg?} (at и seg — из прошлого плана).
+  // -> {reset: перескок (идущий ход закончить мгновенно), jump: до какого полухода поставить мгновенно (null — ни до какого),
+  //     items: [{ply, at, seg}] для оставшихся, free: когда доска освободится после них}
+  const o = Object.assign({}, RP, opt || {});
+  const dur = (p, seg) => Math.max(1, p.segs || 1) * seg + o.GAP_MS;
+  let lane = Math.max(free || 0, now), i = 0;
+  const items = [];
+  for (; i < plies.length && plies[i].at != null; i++) {   // назначенные раньше — на своих местах
+    const p = plies[i], seg = p.seg || o.SEG_MS, at = Math.max(p.at, lane);
+    items.push({ ply: p.ply, at, seg });
+    lane = at + dur(p, seg);
+  }
+  if (i === plies.length) return { reset: false, jump: null, items, free: lane };
+  const f0 = plies[i];
+  const lag = f0.t == null ? 0 : lane - (f0.t + o.DELAY_MS);
+  const due = plies.filter((p) => p.t == null || p.t + o.DELAY_MS <= now).length;
+  if (lag > o.JUMP_LAG_MS || due > o.JUMP_N) {
+    const keep = plies.slice(-o.KEEP), out = [];
+    let at = now + o.LEAD_MS, prev = null;
+    for (const p of keep) {
+      if (prev) {
+        const real = p.t != null && prev.p.t != null ? Math.max(0, p.t - prev.p.t) : 0;
+        at = Math.max(prev.at + prev.d, prev.at + Math.min(o.MAX_PAUSE_MS, real));
+      }
+      out.push({ ply: p.ply, at, seg: o.SEG_MS });
+      prev = { p, at, d: dur(p, o.SEG_MS) };
+    }
+    return { reset: true, jump: plies.length > keep.length ? plies[plies.length - keep.length - 1].ply : null, items: out, free: prev.at + prev.d };
+  }
+  for (; i < plies.length; i++) {
+    const p = plies[i], want = p.t == null ? lane : p.t + o.DELAY_MS, at = Math.max(lane, want);
+    const seg = at - want > o.CATCH_MS ? o.SEG_FAST : o.SEG_MS;
+    items.push({ ply: p.ply, at, seg });
+    lane = at + dur(p, seg);
+  }
+  return { reset: false, jump: null, items, free: lane };
+}
+function fmtThink(ms) {   // «думал 4,2 с»: до минуты — с десятыми, дальше — минуты и секунды
+  if (typeof ms !== "number" || !isFinite(ms) || ms < 0) return "";
+  if (ms < 59950) return (Math.round(ms / 100) / 10).toFixed(1).replace(".", ",") + " с";
+  const s = Math.round(ms / 1000);
+  return Math.floor(s / 60) + " мин " + String(s % 60).padStart(2, "0") + " с";
+}
+// </pure-replay>
 function motionOk() {
   return !document.hidden && !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
 }
@@ -404,7 +469,6 @@ function stopAnim(bd) {   // очередь и идущие отрезки — �
   for (const tw of bd.tw) tw.resolve(false);
   bd.tw.clear();
 }
-function finishAnim(bd) { if (bd.q.length || bd.tw.size || bd.runGen === bd.gen) { stopAnim(bd); if (bd.pos) place(bd, bd.pos, false); } }
 function simMoves(pieces, paths, size) {   // проиграть ходы от позиции: поля взятий по отрезкам, превращение; не сходится — null
   const occ = Object.assign({}, pieces), out = [];
   const fr = (s) => [s.charCodeAt(0) - 97, parseInt(s.slice(1), 10)];
@@ -433,22 +497,9 @@ function simMoves(pieces, paths, size) {   // проиграть ходы от �
     let promote = null;
     if ((p === "w" && er === size) || (p === "b" && er === 1)) p = promote = p.toUpperCase();
     occ[end] = p;
-    out.push({ path, caps, promote });
+    out.push({ path, caps, promote, after: Object.assign({}, occ) });
   }
   return { moves: out, occ };
-}
-function planMoves(bd, old, pos, plies, oldPlies) {   // ходы от old до pos, если pos — продолжение той же партии; иначе null
-  if (!old || old.variant !== pos.variant || bd.g.key !== geom(pos).key) return null;
-  let paths = null;
-  const same = (a, b) => a.length === b.length && a.every((s, i) => s === b[i]);
-  if (pos.moves.length > old.moves.length && old.moves.every((mv, i) => same(mv, pos.moves[i]))) paths = pos.moves.slice(old.moves.length);
-  else if (!pos.moves.length && pos.lf && pos.lt && (plies == null || oldPlies == null || plies === oldPlies + 1)) paths = [[pos.lf, pos.lt]];   // длинная партия: ходов в коде нет — один отрезок по последнему ходу
-  if (!paths || !paths.length) return null;
-  const sim = simMoves(old.pieces, paths, pos.size);
-  if (!sim) return null;
-  const a = Object.keys(sim.occ), b = Object.keys(pos.pieces);
-  if (a.length !== b.length || a.some((s) => !pos.pieces[s] || pos.pieces[s].toLowerCase() !== sim.occ[s].toLowerCase())) return null;
-  return sim.moves;
 }
 function applyMove(bd, mv) {   // ход без анимации (догоняем очередь)
   const o = bd.at.get(mv.path[0]);
@@ -489,51 +540,122 @@ async function playMove(bd, mv, seg, fades) {
   if (mv.promote) setPiece(bd, o, mv.promote, true);
   return true;
 }
-function runQueue(bd) {
-  if (bd.runGen === bd.gen) return;   // уже идёт — новые ходы она возьмёт сама
-  const gen = bd.runGen = bd.gen;
-  playQueue(bd, gen).catch(() => { if (bd.gen === gen) finishAnim(bd); });
+const SQ_RE = /[a-j](?:10|[1-9])/g;
+const nowMs = () => Date.now() + S.skew;
+function newReplay() { return { ply: 0, known: 0, offset: 0, occ: null, q: [], cur: null, busy: false, busyEnd: 0, timer: null, gen: 0 }; }
+function samePieces(a, b) {
+  const ka = Object.keys(a), kb = Object.keys(b);
+  return ka.length === kb.length && ka.every((s) => b[s] && b[s].toLowerCase() === a[s].toLowerCase());
 }
-async function playQueue(bd, gen) {
-  bd.hl.classList.add("off");
-  bd.arrow.classList.add("off");
-  const fades = [];
-  for (;;) {
-    while (bd.q.length) {
-      if (!motionOk()) { finishAnim(bd); return; }
-      const mv = bd.q.shift();
-      if (bd.q.length >= 2) { applyMove(bd, mv); continue; }   // догоняем: проигрываем только два последних хода
-      const segs = bd.q.reduce((s, x) => s + x.path.length - 1, mv.path.length - 1);
-      const seg = Math.max(SEG_MIN, Math.min(SEG_MS, QUEUE_MS / segs));
-      const ok = await playMove(bd, mv, seg, fades);
-      if (bd.gen !== gen) return;
-      if (!ok) { finishAnim(bd); return; }   // доска разошлась с очередью — мгновенно к позиции
-      if (bd.q.length && (!await tween(bd, GAP_MS, () => {}) || bd.gen !== gen)) return;
-    }
-    await Promise.all(fades.splice(0));
-    if (bd.gen !== gen) return;
-    if (!bd.q.length) break;   // пока гасли побитые, пришёл новый опрос — играем дальше
-  }
-  bd.runGen = -1;
-  place(bd, bd.pos, true);   // сверка с позицией (корона после взятия с превращением посередине и т. п.); подсветка и стрелка проявляются
+function tailOf(g, P, pos) {   // хвост моста: позиция перед последними полуходами и их пути; не годится — null
+  const t = g && g.tail;
+  if (!t || typeof t.ply !== "number" || !Array.isArray(t.moves) || t.ply + t.moves.length !== P) return null;
+  let base;
+  try { base = decode(t.code); } catch (e) { return null; }
+  if (base.variant !== pos.variant || base.size !== pos.size || base.myWhite !== pos.myWhite) return null;
+  const paths = t.moves.map((m) => String(m).match(SQ_RE) || []);
+  return paths.every((p) => p.length >= 2) ? { ply: t.ply, base, paths, texts: t.moves.map(String) } : null;
 }
-function showBoard(card, old, pos, plies, oldPlies) {
+function pathsSince(card, pos, P, from) {   // пути полуходов from+1..P или null
+  if (P < from) return null;
+  if (P === from) return [];
+  const t = card.tail;
+  if (t && t.ply <= from) return t.paths.slice(from - t.ply);
+  if (pos.moves.length === P) return pos.moves.slice(from);
+  if (P === from + 1 && pos.lf && pos.lt) return [[pos.lf, pos.lt]];   // старый мост, длинная партия: один отрезок
+  return null;
+}
+function posAfter(occ, path) { return { pieces: occ, lf: path[0], lt: path[path.length - 1], moves: [path] }; }
+function replayReset(card, pos, P) {   // мгновенно к позиции, очередь — сбросить
+  const rp = card.rp, bd = card.bd;
+  clearTimeout(rp.timer);
+  rp.gen++;
+  rp.q = []; rp.cur = null; rp.busy = false;
+  stopAnim(bd);
+  rp.ply = rp.known = P;
+  rp.offset = 0;
+  rp.occ = pos.pieces;
+  place(bd, pos, false);
+}
+function replayFlush(card) {   // всё известное — сразу (вкладка скрыта)
+  if (!card.bd || !card.rp || !card.pos) return;
+  replayReset(card, card.pos, card.rp.known);
+  showPly(card);
+}
+function feedBoard(card, pos, P, g) {   // новая позиция с моста: поставить в очередь полуходы после известных или перерисовать
   let bd = card.bd;
-  const moves = bd && bd.pos && motionOk() ? planMoves(bd, old, pos, plies, oldPlies) : null;
-  if (moves) {
-    bd.pos = pos;
-    bd.q.push(...moves);
-    runQueue(bd);
-    return;
-  }
-  if (bd && bd.g.key === geom(pos).key) stopAnim(bd);
-  else {
-    if (bd) stopAnim(bd);
+  const rp = card.rp || (card.rp = newReplay());
+  if (!bd || bd.g.key !== geom(pos).key || !rp.occ) {
+    if (bd) { clearTimeout(rp.timer); rp.gen++; stopAnim(bd); }
     bd = card.bd = makeBoard(pos);
     card.board.replaceChildren(bd.svg);
+    const t = card.tail;
+    if (g && g.status !== "ended" && t && !document.hidden) {   // вход посреди партии: с позиции хвоста, дальше — планировщик
+      replayReset(card, t.base, t.ply);
+    } else {
+      replayReset(card, pos, P);
+      return;
+    }
   }
-  bd.pos = pos;
-  place(bd, pos, false);
+  const paths = document.hidden ? null : pathsSince(card, pos, P, rp.known);
+  const sim = paths && paths.length ? simMoves(rp.occ, paths, pos.size) : null;
+  if (!paths || (paths.length && (!sim || !samePieces(sim.occ, pos.pieces))) || (!paths.length && !samePieces(rp.occ, pos.pieces))) {
+    replayReset(card, pos, P);
+    return;
+  }
+  if (!paths.length) return;
+  sim.moves.forEach((mv, i) => {
+    rp.q.push({ ply: rp.known + i + 1, mv, path: mv.path, segs: mv.path.length - 1, after: i === sim.moves.length - 1 ? pos.pieces : mv.after, at: null, seg: null });
+  });
+  rp.known = P;
+  rp.occ = pos.pieces;
+  replan(card);
+}
+function replan(card) {
+  const rp = card.rp, bd = card.bd;
+  if (!rp.q.length) return;
+  const tOf = (ply) => { const x = card.times.get(ply); return x && typeof x.t === "number" ? x.t : null; };
+  const res = planReplay(rp.busy ? rp.busyEnd : 0, rp.q.map((e) => ({ ply: e.ply, t: tOf(e.ply), segs: e.segs, at: e.at, seg: e.seg })), nowMs());
+  if (res.reset) {
+    clearTimeout(rp.timer);
+    if (rp.busy) { rp.gen++; stopAnim(bd); rp.busy = false; if (rp.cur) place(bd, posAfter(rp.cur.after, rp.cur.path), false); rp.cur = null; }
+    let last = null;
+    while (res.jump != null && rp.q.length && rp.q[0].ply <= res.jump) last = rp.q.shift();
+    if (last) { rp.ply = last.ply; rp.offset = offsetOf(card, last.ply); place(bd, posAfter(last.after, last.path), false); }
+    showPly(card);
+  }
+  const at = new Map(res.items.map((it) => [it.ply, it]));
+  for (const e of rp.q) { const it = at.get(e.ply); if (it) { e.at = it.at; e.seg = it.seg; } }
+  arm(card);
+}
+function offsetOf(card, ply) {   // на сколько доска показывает полуход позже, чем он сделан (для часов)
+  const x = card.times && card.times.get(ply);
+  return x && typeof x.t === "number" ? Math.max(0, nowMs() - x.t) : 0;
+}
+function arm(card) {
+  const rp = card.rp;
+  clearTimeout(rp.timer);
+  if (rp.busy || !rp.q.length) return;
+  rp.timer = setTimeout(() => { stepReplay(card).catch(() => { if (card.pos) replayReset(card, card.pos, rp.known); showPly(card); }); }, Math.max(0, (rp.q[0].at || 0) - nowMs()));
+}
+async function stepReplay(card) {
+  const rp = card.rp, bd = card.bd;
+  if (rp.busy || !rp.q.length) return;
+  const e = rp.q.shift(), gen = rp.gen;
+  rp.cur = e; rp.busy = true; rp.ply = e.ply; rp.offset = offsetOf(card, e.ply);
+  rp.busyEnd = nowMs() + moveDur(e.segs, e.seg || RP.SEG_MS);
+  showPly(card);
+  if (motionOk()) {
+    bd.hl.classList.add("off");
+    bd.arrow.classList.add("off");
+    const fades = [];
+    if (await playMove(bd, e.mv, e.seg || RP.SEG_MS, fades)) await Promise.all(fades);
+  }
+  if (gen !== rp.gen) return;   // пока ехала — перескок или сброс
+  rp.busy = false; rp.cur = null;
+  place(bd, posAfter(e.after, e.path), true);   // сверка с позицией этого полухода; подсветка и стрелка проявляются
+  showPly(card);
+  arm(card);
 }
 
 // ---------- DOM ----------
@@ -579,12 +701,16 @@ function makeCard() {
   result.hidden = true;
   const opp = makePlayer(false), me = makePlayer(true);
   const board = h("div", "board");
+  const think = h("p", "think"), tdisc = h("i", "disc"), twho = h("span", "tw"), tmv = h("b", "tmv"), tval = h("span", "tval");
+  think.append(tdisc, twho, tmv, tval);
+  think.hidden = true;
   const foot = h("details", "foot"), sum = h("summary"), lml = h("span", "lml", "Последний ход"), lm = h("span", "lm"), more = h("span", "more", "Все ходы");
   sum.append(lml, lm, more);
   const list = h("ol", "moves");
   foot.append(sum, list);
-  root.append(head, opp.el, board, me.el, result, foot);   // плашка итога под доской: доски соседних карточек на одной высоте
-  return { root, title, tc, result, rw, rt, opp, me, board, foot, lml, lm, more, list, code: null };
+  foot.addEventListener("toggle", () => { if (foot.open) list.scrollTop = list.scrollHeight; });   // открыли — к показанному ходу
+  root.append(head, opp.el, board, think, me.el, result, foot);   // плашка итога под доской: доски соседних карточек на одной высоте
+  return { root, title, tc, result, rw, rt, opp, me, board, think, tdisc, twho, tmv, tval, foot, lml, lm, more, list, code: null };
 }
 
 function sideName(first, variant) {   // первая сторона — белые; в английских цвета перевёрнуты (как на доске)
@@ -601,91 +727,178 @@ function fillPlayer(pl, person, first, variant, base, fallbackName) {
   setText(pl.elo, p.elo != null ? "Эло " + p.elo : "");
 }
 
-function fillBoard(card, code, plies) {
-  if (code === card.code) return;
+function fillBoard(card, code, plies, g) {
+  noteTimes(card, g);
+  if (code === card.code && plies === card.pliesIn) { showPly(card); return; }   // тот же код при другом числе полуходов — повтор позиции
+  card.pliesIn = plies;
   card.code = code;
   let pos = null;
   try { pos = decode(code); } catch (e) { pos = null; }
   if (!pos) {
     if (card.bd) { stopAnim(card.bd); card.bd = null; }
+    if (card.rp) { clearTimeout(card.rp.timer); card.rp.gen++; }
+    card.rp = null;
     card.board.replaceChildren(h("div", "nopos", "Позиция недоступна"));
     setText(card.lm, "—");
     card.list.replaceChildren();
+    card.listKey = null;
     card.pos = null;
+    showPly(card);
     return;
   }
-  const old = card.pos, oldPlies = card.plies;
+  const P = typeof plies === "number" && plies >= 0 ? plies : pos.moves.length;
   card.pos = pos;
-  card.plies = plies;
-  showBoard(card, old, pos, plies, oldPlies);
-  const n = pos.moves.length || plies || 0;
-  let last = "—";
-  if (pos.moves.length) last = pos.moves[pos.moves.length - 1];
-  else if (pos.lf && pos.lt) last = [pos.lf, pos.lt];
-  const flags = captureFlags(pos);
-  const jumpAt = (j) => (flags ? flags[j] : null);
-  if (last !== "—") last = moveText(last, pos.size, pos.moves.length ? jumpAt(pos.moves.length - 1) : null);
+  card.plies = P;
+  card.tail = tailOf(g, P, pos);
+  noteHist(card, pos, P);
+  feedBoard(card, pos, P, g);
+  showPly(card);
+}
+function noteTimes(card, g) {   // времена полуходов моста (plies_t) копятся по номеру полухода: мост отдаёт последние 80
+  if (!card.times) card.times = new Map();
+  const list = g && Array.isArray(g.plies_t) ? g.plies_t : [];
+  for (const x of list) if (x && typeof x.ply === "number") card.times.set(x.ply, { t: x.t, think: x.think_ms, by: x.by });
+  while (card.times.size > 400) card.times.delete(card.times.keys().next().value);
+}
+function noteHist(card, pos, P) {   // запись партии для списка: полный список ходов из кода или хвост моста; номер — по полуходу
+  const hist = [];
+  let from = 0;
+  if (pos.moves.length === P && P) {
+    const flags = captureFlags(pos);
+    pos.moves.forEach((m, j) => { hist.push(moveText(m, pos.size, flags ? flags[j] : null)); });
+  } else {
+    const t = card.tail;
+    if (t) { from = t.ply; t.paths.forEach((p, j) => hist.push(moveText(p, pos.size, t.texts[j].indexOf(":") >= 0))); }
+    else if (P && pos.lf && pos.lt) { from = P - 1; hist.push(moveText([pos.lf, pos.lt], pos.size, null)); }
+    else from = P;
+  }
+  card.hist = { from, moves: hist };
+}
+function histAt(card, ply) { const hs = card.hist; return hs && ply > hs.from && ply <= hs.from + hs.moves.length ? hs.moves[ply - hs.from - 1] : null; }
+function byOf(card, ply) {   // кто сделал полуход: из моста, иначе по очерёдности (первая сторона — нечётные полуходы)
+  const x = card.times && card.times.get(ply);
+  if (x && (x.by === "me" || x.by === "opp")) return x.by;
+  const myWhite = card.game && typeof card.game.my_white === "boolean" ? card.game.my_white : card.pos ? card.pos.myWhite : true;
+  return (ply % 2 === 1) === myWhite ? "me" : "opp";
+}
+function showPly(card) {   // всё, что описывает доску, — по показанному полуходу, а не по последнему снимку моста
+  const g = card.game, pos = card.pos;
+  const { n, ended, toMove } = shownState(card);
+  card.result.hidden = !ended;
+  if (g) {
+    setCls(card.me.el, "turn", toMove === "me");
+    setCls(card.opp.el, "turn", toMove === "opp");
+  }
+  const mv = n ? histAt(card, n) : null;
   setText(card.lml, n ? "Ход " + n : "Последний ход");
-  setText(card.lm, last);
+  setText(card.lm, mv || "—");
+  const x = n && card.times ? card.times.get(n) : null;
+  const by = n ? byOf(card, n) : null;
+  const think = x ? fmtThink(x.think) : "";
+  const key = n + "|" + (mv || "") + "|" + think + "|" + by;
+  if (card.thinkKey !== key) {
+    card.thinkKey = key;
+    card.think.hidden = !n || (!mv && !think);
+    if (n) {
+      const myWhite = g && typeof g.my_white === "boolean" ? g.my_white : pos ? pos.myWhite : true;
+      card.tdisc.className = "disc " + sideName(by === "me" ? myWhite : !myWhite, pos ? pos.variant : "")[0];
+      setText(card.twho, (by === "me" ? "Бот" : "Соперник") + (mv ? ": " : ""));
+      setText(card.tmv, mv || "");
+      setText(card.tval, think ? "думал " + think : "");
+    }
+  }
+  fillList(card, n);
+  if (g) tickCard(card);
+}
+function fillList(card, n) {   // ходы до показанного полухода включительно, по два в строке, со временем раздумья
+  const hs = card.hist || { from: 0, moves: [] };
+  const upto = Math.min(n, hs.from + hs.moves.length);
+  let tk = "";
+  for (let p = hs.from + 1; p <= upto; p++) { const x = card.times && card.times.get(p); tk += x && x.think != null ? x.think + "," : "-,"; }
+  const key = hs.from + "|" + upto + "|" + hs.moves.length + "|" + tk;
+  if (card.listKey === key) return;
+  card.listKey = key;
+  const box = card.list, stick = box.scrollHeight - box.scrollTop - box.clientHeight < 24;
   const items = [];
-  for (let i = 0; i < pos.moves.length; i += 2) {
+  if (hs.from > 0 && upto > hs.from) items.push(h("li", "none", "Ранние ходы не переданы: показаны последние " + plural(upto - hs.from, "полуход", "полухода", "полуходов") + "."));
+  const first = hs.from + 1;
+  for (let p = first - ((first - 1) % 2); p <= upto; p += 2) {   // строка — полный ход: нечётный полуход и следующий
     const li = h("li");
-    li.append(h("span", "n", (i / 2 + 1) + "."));
-    for (const j of [i, i + 1]) {
-      const s = h("span", j === pos.moves.length - 1 ? "cur" : "");
-      if (j < pos.moves.length) moveText(pos.moves[j], pos.size, jumpAt(j)).split(":").forEach((part, k) => { if (k) s.append(":", h("wbr")); s.append(part); });
-      li.append(s);
+    li.append(h("span", "n", ((p + 1) / 2) + "."));
+    for (const j of [p, p + 1]) {
+      const cell = h("span", "mv" + (j === n ? " cur" : ""));
+      const txt = j >= first && j <= upto ? histAt(card, j) : null;
+      if (txt) txt.split(":").forEach((part, k) => { if (k) cell.append(":", h("wbr")); cell.append(part); });
+      const x = txt && card.times ? card.times.get(j) : null;
+      const tt = h("span", "tt" + (x && x.think >= 10000 ? " long" : ""), x ? fmtThink(x.think) : "");
+      li.append(cell, tt);
     }
     items.push(li);
   }
   if (!items.length) items.push(h("li", "none", n ? "Список ходов не передан, известен только последний ход." : "Ходов ещё не было."));
-  card.list.replaceChildren(...items);
+  box.replaceChildren(...items);
+  if (stick) box.scrollTop = box.scrollHeight;
 }
 
 // ---------- состояние ----------
-const S = { src: null, liveUrl: null, base: null, timer: null, fails: 0, apiAt: 0, skew: 0, rtt: Infinity, ok: false, had: false, cards: new Map(), snap: null, idle: new Map(), err: "" };
+const S = { src: null, liveUrl: null, base: null, timer: null, fails: 0, apiAt: 0, skew: 0, skews: [], ok: false, had: false, cards: new Map(), snap: null, idle: new Map(), err: "" };
 const $id = (id) => document.getElementById(id);
 
 function updateCard(card, g) {
   card.game = g;
+  card.freezeAt = null;
   const variant = g.variant || (card.pos && card.pos.variant) || "";
   setText(card.title, g.mode_name || NAMES[variant] || g.mode || "Партия");
   const ended = g.status === "ended";
   setText(card.tc, g.tc || "");
-  card.result.hidden = !ended;
-  if (ended) {
+  if (ended) {   // плашку показывает showPly, когда доска доиграет последний полуход
     card.result.className = "result " + (RESULTS[g.result] ? g.result : "draw");
     setText(card.rw, RESULTS[g.result] || "Партия окончена");
     setText(card.rt, g.result_text || "");
   }
-  fillBoard(card, g.code, g.plies);
+  const c = g.clock || {};
+  const num = (x) => (typeof x === "number" && isFinite(x) ? x : null);
+  if (!card.clocks) card.clocks = new Map();   // часы моста по числу полуходов: доска отстаёт, часы показываются для её полухода
+  card.clocks.set(typeof g.plies === "number" ? g.plies : 0, { me: num(c.me_ms), opp: num(c.opp_ms), at: num(c.at) });
+  while (card.clocks.size > 120) card.clocks.delete(card.clocks.keys().next().value);
+  const noClock = typeof c.me_ms !== "number" && typeof c.opp_ms !== "number";   // времени нет вовсе — часы не рисуем
+  card.me.clock.hidden = card.opp.clock.hidden = noClock;
+  fillBoard(card, g.code, g.plies, g);
   const myWhite = typeof g.my_white === "boolean" ? g.my_white : card.pos ? card.pos.myWhite : true;
   fillPlayer(card.me, g.acct, myWhite, variant, S.base, "Бот");
   fillPlayer(card.opp, g.opp, !myWhite, variant, S.base, "Соперник");
-  const c = g.clock || {};
-  const run = ended ? null : c.running;
-  const noClock = typeof c.me_ms !== "number" && typeof c.opp_ms !== "number";   // времени нет вовсе — часы не рисуем
-  for (const [pl, key, who] of [[card.me, "me_ms", "me"], [card.opp, "opp_ms", "opp"]]) {
-    pl.ms = typeof c[key] === "number" ? c[key] : null;
-    pl.at = typeof c.at === "number" ? c.at : null;
-    pl.run = run === who && pl.ms != null && pl.at != null;
-    pl.clock.hidden = noClock;
-    setCls(pl.el, "turn", !ended && g.to_move === who);
-  }
   tickCard(card);
 }
-function tickCard(card) {
-  const now = Date.now() + S.skew;
-  for (const pl of [card.me, card.opp]) {
+function shownState(card) {   // показанный полуход, отстаёт ли доска от моста, чей ход на показанной позиции
+  const g = card.game, rp = card.rp, pos = card.pos;
+  const n = rp ? rp.ply : card.plies || 0;
+  const behind = !!rp && rp.ply < rp.known;
+  const ended = !!g && g.status === "ended" && !behind;
+  const myWhite = g && typeof g.my_white === "boolean" ? g.my_white : pos ? pos.myWhite : true;
+  return { n, behind, ended, toMove: ended ? null : (n % 2 === 0) === myWhite ? "me" : "opp" };
+}
+function tickCard(card) {   // часы — на момент показанного полухода: снимок моста для него (или ближайший ранний) и время доски
+  if (!card.game || !card.clocks) return;
+  const { n, toMove } = shownState(card), rp = card.rp;
+  let snap = null, best = -1;
+  for (const [p, s] of card.clocks) if (p <= n && p > best) { best = p; snap = s; }
+  if (!snap) snap = card.clocks.get(card.plies || 0) || null;
+  if (!snap) return;
+  const x = card.times && card.times.get(n);
+  const base = best === n || !x || typeof x.t !== "number" ? snap.at : x.t;
+  const vnow = (card.freezeAt || nowMs()) - (rp && rp.offset ? rp.offset : 0);
+  for (const [pl, who] of [[card.me, "me"], [card.opp, "opp"]]) {
     if (pl.clock.hidden) continue;
-    const left = pl.ms == null ? null : pl.run ? pl.ms - (now - pl.at) : pl.ms;
+    const ms = snap[who], run = toMove === who && ms != null && base != null && !card.freezeAt;
+    const left = ms == null ? null : toMove === who && base != null ? ms - Math.max(0, vnow - base) : ms;
     setText(pl.clock, fmtClock(left));
     setCls(pl.clock, "none", left == null);
-    setCls(pl.clock, "run", pl.run);
+    setCls(pl.clock, "run", run);
     setCls(pl.clock, "low", left != null && left < LOW_MS);
   }
 }
 function tick() { for (const card of S.cards.values()) if (card.game) tickCard(card); }
+
 
 function showSnapshot(code) {
   let pos;
@@ -696,7 +909,7 @@ function showSnapshot(code) {
   setText(card.title, NAMES[pos.variant] || pos.variant);
   setText(card.tc, "Снимок");
   card.me.el.classList.add("notag");
-  fillBoard(card, code, pos.moves.length);
+  fillBoard(card, code, pos.moves.length, null);
   fillPlayer(card.me, null, pos.myWhite, pos.variant, null, "Бот");
   fillPlayer(card.opp, null, !pos.myWhite, pos.variant, null, "Соперник");
   card.me.clock.hidden = card.opp.clock.hidden = true;
@@ -735,13 +948,14 @@ function renderLive(d) {
     updateCard(card, g);
     if (box.children[i] !== card.root) box.insertBefore(card.root, box.children[i] || null);
   });
-  for (const [key, card] of S.cards) if (!seen.has(key)) { if (card.bd) stopAnim(card.bd); card.root.remove(); S.cards.delete(key); }
+  for (const [key, card] of S.cards) if (!seen.has(key)) { if (card.rp) { clearTimeout(card.rp.timer); card.rp.gen++; } if (card.bd) stopAnim(card.bd); card.root.remove(); S.cards.delete(key); }
   if (games.length && S.snap) { S.snap.root.remove(); S.snap = null; }
   if (games.length) setState(null);
   else if (S.snap) setState("compact", "Сейчас партий нет", "Показан снимок позиции из ссылки.", false);
   else setState("full", "Сейчас партий нет", "Когда бот сядет за доску, партия появится здесь сама.", false);
   renderIdle(d.idle || []);
   const playing = games.filter((g) => g.status !== "ended").length;
+  S.playing = playing > 0;
   setLive("ok", playing ? "Идёт: " + plural(playing, "партия", "партии", "партий") : "На связи с мостом");
 }
 function renderIdle(list) {
@@ -771,10 +985,10 @@ function renderFail(e) {
   const when = S.fails < 3 ? "Пробуем снова через пару секунд." : "Пробуем снова каждые " + Math.round(nextDelay() / 1000) + " с.";
   setLive("bad", "Нет связи с мостом");
   if (S.cards.size) {
-    const now = Date.now() + S.skew;
+    const now = nowMs();
     for (const card of S.cards.values()) {
       card.root.classList.add("stale");
-      for (const pl of [card.me, card.opp]) if (pl.run) { pl.ms = Math.max(0, pl.ms - (now - pl.at)); pl.run = false; }   // замереть на показанном
+      if (!card.freezeAt) card.freezeAt = now;   // часы замирают на показанном
     }
     tick();
     setState("compact", why, "На экране последние полученные данные. " + when, true);
@@ -813,7 +1027,7 @@ async function discover() {
   err.kind = "find";
   throw err;
 }
-function nextDelay() { return S.fails < 3 ? POLL_MS : Math.min(15000, POLL_MS * S.fails); }
+function nextDelay() { return S.fails < 3 ? (S.playing && S.ok ? POLL_FAST_MS : POLL_MS) : Math.min(15000, POLL_MS * S.fails); }
 function schedule(ms) { clearTimeout(S.timer); if (!document.hidden) S.timer = setTimeout(poll, ms); }
 async function poll() {
   clearTimeout(S.timer);
@@ -828,8 +1042,14 @@ async function poll() {
     const d = await getJSON(S.liveUrl, 6000);
     const t1 = Date.now();
     if (!d || !Array.isArray(d.games)) throw new Error("ответ моста не по формату");
-    S.rtt *= 1.05;   // сдвиг часов Mac относительно телефона — по самому быстрому ответу (задержка туннеля плавает), раз в несколько опросов пересматривается
-    if (typeof d.now === "number" && t1 - t0 <= S.rtt) { S.rtt = t1 - t0; S.skew = d.now - (t0 + t1) / 2; }
+    // сдвиг часов Mac относительно телефона: d.now — время сборки снимка, а мост отдаёт один снимок всем зрителям до секунды —
+    // он бывает старше ответа. Берём наибольшую оценку за последние опросы среди быстрых ответов (задержка туннеля плавает).
+    if (typeof d.now === "number") {
+      S.skews.push({ est: d.now - (t0 + t1) / 2, rtt: t1 - t0 });
+      if (S.skews.length > 12) S.skews.shift();
+      const minR = Math.min(...S.skews.map((x) => x.rtt));
+      S.skew = Math.max(...S.skews.filter((x) => x.rtt <= minR * 1.5 + 30).map((x) => x.est));
+    }
     S.fails = 0;
     renderLive(d);
   } catch (e) {
@@ -889,7 +1109,7 @@ function show() {
   const code = codeFromUrl();
   if (code && showSnapshot(code)) setLive("", "Подключение к мосту…");
   $id("retry").addEventListener("click", () => { S.fails = 0; if (!S.src) S.liveUrl = null; S.apiAt = 0; setLive("", "Подключение к мосту…"); poll(); });
-  document.addEventListener("visibilitychange", () => { if (document.hidden) { clearTimeout(S.timer); for (const c of [...S.cards.values(), S.snap]) if (c && c.bd) finishAnim(c.bd); } else poll(); });
+  document.addEventListener("visibilitychange", () => { if (document.hidden) { clearTimeout(S.timer); for (const c of [...S.cards.values(), S.snap]) if (c && c.bd) replayFlush(c); } else poll(); });
   setInterval(tick, 200);
   poll();
 }
