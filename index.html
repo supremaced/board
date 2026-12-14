@@ -804,7 +804,7 @@ function showPly(card) {   // всё, что описывает доску, — 
       card.tdisc.className = "disc " + sideName(by === "me" ? myWhite : !myWhite, pos ? pos.variant : "")[0];
       setText(card.twho, (by === "me" ? "Бот" : "Соперник") + (mv ? ": " : ""));
       setText(card.tmv, mv || "");
-      setText(card.tval, think ? "думал " + think : "");
+      setText(card.tval, think ? (by === "me" ? "бот думал " : "соперник думал ") + think : "");
     }
   }
   fillList(card, n);
