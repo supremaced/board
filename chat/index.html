@@ -122,6 +122,12 @@
   .gres.win { color: #2fa36b; background: color-mix(in srgb, #2fa36b 14%, transparent); } .gres.loss { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
   .gcard.compact .gbody { gap: 8px; } .gcard.compact .gp { padding: 1px 4px 1px 1px; } .gcard.compact .gclock { padding: 2px 6px; font-size: 13px; min-width: 52px; }
   .gcard.compact .gp .who span { display: none; }
+  .gline { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 6px; min-width: 0; padding-left: 3px; font-size: 12px; color: var(--hint); }
+  .gline:empty { display: none; }
+  .gser { flex: none; padding: 1px 8px; border-radius: 999px; font-weight: 650; font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+  .gthink { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .gthink:empty { display: none; }
+  .gboard .hlg { transition: opacity .18s; }
   .gwrite { display: block; width: 100%; margin: 6px 0 2px; padding: 7px 10px; border: 0; border-radius: 10px; font: inherit; font-size: 13.5px; font-weight: 600; color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); cursor: pointer; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .gwrite:active { background: color-mix(in srgb, var(--accent) 20%, transparent); }
   .lsec { padding: 10px 16px 4px; font-size: 12.5px; font-weight: 650; letter-spacing: .02em; text-transform: uppercase; color: var(--hint); }
@@ -383,7 +389,7 @@ function splitSite(text) {
 }
 const ST = { ok: "✓", sent: "⏳", unconf: "⚠️" };
 const ST_TITLE = { ok: "Доставлено на сайт", sent: "Отправляется", unconf: "Сайт не подтвердил" };
-const S = { api: null, init: "", tg: null, me: null, accts: [], photos: new Map(), avFail: new Map(), avOk: new Set(), games: [], gh: "", skew: 0, gCollapsed: false, gOpen: false, gSig: "", gSeq: 0, gAt: 0, tab: "public", dlg: null,
+const S = { api: null, init: "", tg: null, me: null, accts: [], photos: new Map(), avFail: new Map(), avOk: new Set(), games: [], rp: new Map(), gh: "", skew: 0, gCollapsed: false, gOpen: false, gSig: "", gSeq: 0, gAt: 0, tab: "public", dlg: null,
             pub: [], pubIds: new Set(), dialogs: [], dmsgs: [], last: 0, from: null, drafts: {}, fails: 0, sending: false, loopOn: false,
             noteMsg: null, noteUntil: 0, reply: null, ai: null, newCount: 0, atBottom: true };
 const $ = (id) => document.getElementById(id);
@@ -892,6 +898,309 @@ async function openDialog(acct, peer, nameHint) {
 function closeDialog() { S.dlg = null; showView(); }
 
 
+// ---- плавное воспроизведение ходов в панели (тот же планировщик, что на странице доски webapp/index.html): доска отстаёт от моста
+// на RP.DELAY_MS и играет полуходы в их настоящем темпе; шашка едет по полям хода, побитые гаснут. Состояние партии (R) живёт в S.rp
+// между опросами и перерисовками карточек: svg переезжает из карточки в карточку, идущая анимация не рвётся. Пути ходов — из tail моста
+// (plies_t — времена), один полуход — из последнего хода кода; не сошлось, не продолжение, скрытая вкладка — сразу к последней позиции.
+function bezier(x1, y1, x2, y2) {
+  const cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx, cy = 3 * y1, by = 3 * (y2 - y1) - cy, ay = 1 - cy - by;
+  const X = (s) => ((ax * s + bx) * s + cx) * s, Y = (s) => ((ay * s + by) * s + cy) * s;
+  return (t) => {
+    if (t <= 0) return 0;
+    if (t >= 1) return 1;
+    let lo = 0, hi = 1, s = t;
+    for (let i = 0; i < 24; i++) { if (X(s) < t) lo = s; else hi = s; s = (lo + hi) / 2; }
+    return Y(s);
+  };
+}
+const EASE = bezier(0.45, 0.05, 0.25, 1);
+// <pure-replay>
+// Планировщик воспроизведения — чистая функция без DOM и таймеров (node-тест tests/board_replay_test.js). Время — мс по часам
+// моста. Полуход играется в момент t + DELAY_MS (буфер на опрос и снимок моста). Анимация не успевает до следующего — тот ждёт
+// её конца (доска отстаёт), при отставании больше CATCH_MS отрезки короче — доска нагоняет на ближайшей паузе. Полуход без t
+// (старый мост, восстановленная история) — сразу, как дойдёт очередь. Отставание больше JUMP_LAG_MS или просроченных полуходов
+// больше JUMP_N (вкладка была скрыта, вход посреди партии) — перескок: всё, кроме KEEP последних, ставится мгновенно, последние
+// доигрываются в темпе партии (паузы не длиннее MAX_PAUSE_MS) через LEAD_MS от «сейчас». Уже назначенные полуходы (at) не двигаются.
+const RP = { DELAY_MS: 3000, SEG_MS: 320, SEG_FAST: 170, GAP_MS: 90, CATCH_MS: 1000, JUMP_LAG_MS: 15000, JUMP_N: 10, KEEP: 3, MAX_PAUSE_MS: 2000, LEAD_MS: 300 };
+function moveDur(segs, seg) { return Math.max(1, segs || 1) * seg + RP.GAP_MS; }
+function planReplay(free, plies, now, opt) {
+  // free — когда доска освободится (конец идущего хода, 0 — свободна); plies — ещё не начатые полуходы по порядку:
+  // {ply, t: мс|null, segs: отрезков хода, at?, seg?} (at и seg — из прошлого плана).
+  // -> {reset: перескок (идущий ход закончить мгновенно), jump: до какого полухода поставить мгновенно (null — ни до какого),
+  //     items: [{ply, at, seg}] для оставшихся, free: когда доска освободится после них}
+  const o = Object.assign({}, RP, opt || {});
+  const dur = (p, seg) => Math.max(1, p.segs || 1) * seg + o.GAP_MS;
+  let lane = Math.max(free || 0, now), i = 0;
+  const items = [];
+  for (; i < plies.length && plies[i].at != null; i++) {   // назначенные раньше — на своих местах
+    const p = plies[i], seg = p.seg || o.SEG_MS, at = Math.max(p.at, lane);
+    items.push({ ply: p.ply, at, seg });
+    lane = at + dur(p, seg);
+  }
+  if (i === plies.length) return { reset: false, jump: null, items, free: lane };
+  const f0 = plies[i];
+  const lag = f0.t == null ? 0 : lane - (f0.t + o.DELAY_MS);
+  const due = plies.filter((p) => p.t == null || p.t + o.DELAY_MS <= now).length;
+  if (lag > o.JUMP_LAG_MS || due > o.JUMP_N) {
+    const keep = plies.slice(-o.KEEP), out = [];
+    let at = now + o.LEAD_MS, prev = null;
+    for (const p of keep) {
+      if (prev) {
+        const real = p.t != null && prev.p.t != null ? Math.max(0, p.t - prev.p.t) : 0;
+        at = Math.max(prev.at + prev.d, prev.at + Math.min(o.MAX_PAUSE_MS, real));
+      }
+      out.push({ ply: p.ply, at, seg: o.SEG_MS });
+      prev = { p, at, d: dur(p, o.SEG_MS) };
+    }
+    return { reset: true, jump: plies.length > keep.length ? plies[plies.length - keep.length - 1].ply : null, items: out, free: prev.at + prev.d };
+  }
+  for (; i < plies.length; i++) {
+    const p = plies[i], want = p.t == null ? lane : p.t + o.DELAY_MS, at = Math.max(lane, want);
+    const seg = at - want > o.CATCH_MS ? o.SEG_FAST : o.SEG_MS;
+    items.push({ ply: p.ply, at, seg });
+    lane = at + dur(p, seg);
+  }
+  return { reset: false, jump: null, items, free: lane };
+}
+function fmtThink(ms) {   // «думал 4,2 с»: до минуты — с десятыми, дальше — минуты и секунды
+  if (typeof ms !== "number" || !isFinite(ms) || ms < 0) return "";
+  if (ms < 59950) return (Math.round(ms / 100) / 10).toFixed(1).replace(".", ",") + " с";
+  const s = Math.round(ms / 1000);
+  return Math.floor(s / 60) + " мин " + String(s % 60).padStart(2, "0") + " с";
+}
+// </pure-replay>
+function simMoves(pieces, paths, size) {   // проиграть ходы от позиции: поля взятий по отрезкам, превращение; не сходится — null
+  const occ = Object.assign({}, pieces), out = [];
+  const fr = (s) => [s.charCodeAt(0) - 97, parseInt(s.slice(1), 10)];
+  for (const path of paths) {
+    if (path.length < 2 || path.some((s) => !s) || !occ[path[0]]) return null;
+    let p = occ[path[0]];
+    delete occ[path[0]];
+    const caps = [];
+    for (let i = 1; i < path.length; i++) {
+      const [f0, r0] = fr(path[i - 1]), [f1, r1] = fr(path[i]);
+      const df = Math.sign(f1 - f0), dr = Math.sign(r1 - r0);
+      if (!df && !dr) return null;
+      if (df && dr && Math.abs(f1 - f0) !== Math.abs(r1 - r0)) return null;   // по диагонали или (фризские) по прямой
+      const seg = [];
+      for (let f = f0 + df, r = r0 + dr; f !== f1 || r !== r1; f += df, r += dr) {
+        const s = String.fromCharCode(97 + f) + r;
+        if (!occ[s]) continue;
+        if (occ[s].toLowerCase() === p.toLowerCase()) return null;
+        seg.push(s);
+        delete occ[s];
+      }
+      caps.push(seg);
+    }
+    const end = path[path.length - 1], er = fr(end)[1];
+    if (occ[end]) return null;
+    let promote = null;
+    if ((p === "w" && er === size) || (p === "b" && er === 1)) p = promote = p.toUpperCase();
+    occ[end] = p;
+    out.push({ path, caps, promote, after: Object.assign({}, occ) });
+  }
+  return { moves: out, occ };
+}
+function samePieces(a, b) {
+  const ka = Object.keys(a), kb = Object.keys(b);
+  return ka.length === kb.length && ka.every((s) => b[s] && b[s].toLowerCase() === a[s].toLowerCase());
+}
+
+const SQ_RE = /[a-j](?:10|[1-9])/g;
+const nowMs = () => Date.now() + S.skew;
+function motionOk() { return !document.hidden && !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches); }
+function fmtPts(x) { const w = Math.floor(x); return x % 1 ? (w ? String(w) : "") + "½" : String(w); }   // очки серии: 3½, ½, 20
+function seriesText(g) {
+  const s = g && g.series;
+  if (!s || typeof s.me !== "number" || typeof s.opp !== "number" || !(s.games >= 1)) return "";
+  return "Серия " + fmtPts(s.me) + ":" + fmtPts(s.opp);
+}
+function newRp(key) { return { key, geoKey: "", geo: null, svg: null, pcs: null, hl: null, els: new Map(), occ: null, n: 0, known: 0, q: [], cur: null, busy: false, busyEnd: 0, timer: null, gen: 0, times: new Map(), tail: null, pos: null, g: null, thinkEl: null, subEl: null }; }
+function rpKey(g) { return g.acct.id + ">" + g.opp.id + "@" + g.started_at; }
+function rpBuild(R, pos) {
+  const size = pos.size, c = 10, W = size * c;
+  R.geo = { size, c, myWhite: pos.myWhite, swap: ROTATED.indexOf(pos.variant) >= 0 };
+  const svg = svgEl("svg", { viewBox: "0 0 " + W + " " + W, width: 104, height: 104, role: "img", "aria-label": "Позиция на доске " + size + "×" + size });
+  for (let r = 1; r <= size; r++) for (let f = 0; f < size; f++) {
+    const x = pos.myWhite ? f : size - 1 - f, y = pos.myWhite ? size - r : r - 1;
+    svgEl("rect", { x: x * c, y: y * c, width: c, height: c, class: (f + r) % 2 === 1 ? "d" : "l" }, svg);
+  }
+  R.hl = svgEl("g", { class: "hlg" }, svg); R.pcs = svgEl("g", {}, svg); R.svg = svg; R.els = new Map();
+}
+function rpXY(R, sq) {
+  const G = R.geo, f = sq.charCodeAt(0) - 97, r = parseInt(sq.slice(1), 10);
+  return [((G.myWhite ? f : G.size - 1 - f) + 0.5) * G.c, ((G.myWhite ? G.size - r : r - 1) + 0.5) * G.c];
+}
+function rpMove(e, x, y) { e.setAttribute("transform", "translate(" + x.toFixed(2) + " " + y.toFixed(2) + ")"); }
+function rpSetPiece(R, e, p) {   // шашка или дамка (в английских цвета перевёрнуты)
+  const G = R.geo, v = G.swap ? SWAPC[p] : p;
+  e._in.textContent = ""; e._p = p;
+  svgEl("circle", { r: G.c * 0.38, class: v.toLowerCase() === "w" ? "pw" : "pb" }, e._in);
+  if (v === "W" || v === "B") svgEl("circle", { r: G.c * 0.15, class: "kg" }, e._in);
+}
+function rpPut(R, sq, p) {
+  const e = svgEl("g", {}); e._in = svgEl("g", {}, e); rpSetPiece(R, e, p);
+  const [x, y] = rpXY(R, sq); rpMove(e, x, y);
+  R.pcs.appendChild(e); R.els.set(sq, e); return e;
+}
+function rpPlace(R, occ, lf, lt, hl) {   // позиция целиком; подсветка «откуда — куда» (hl=false — спрятана до конца хода)
+  R.pcs.textContent = ""; R.els.clear();
+  for (const sq in occ) rpPut(R, sq, occ[sq]);
+  R.hl.textContent = "";
+  const c = R.geo.c;
+  for (const sq of [lf, lt]) if (sq) { const [x, y] = rpXY(R, sq); svgEl("rect", { x: x - c / 2, y: y - c / 2, width: c, height: c, class: "hl" }, R.hl); }
+  R.hl.style.opacity = hl === false ? "0" : "1";
+  R.occ = occ;
+}
+function rpTween(R, ms, step, delay) {   // rAF; resolve(false) — сброшен (R.gen)
+  return new Promise((resolve) => {
+    const gen = R.gen; let t0 = null;
+    const frame = (now) => {
+      if (gen !== R.gen) { resolve(false); return; }
+      if (t0 == null) t0 = now;
+      step(Math.max(0, Math.min(1, (now - t0 - (delay || 0)) / ms)));
+      if (now - t0 < ms + (delay || 0)) requestAnimationFrame(frame); else resolve(true);
+    };
+    requestAnimationFrame(frame);
+  });
+}
+async function rpPlay(R, mv, seg, fades) {
+  const o = R.els.get(mv.path[0]);
+  if (!o) return false;
+  R.els.delete(mv.path[0]); R.pcs.appendChild(o);
+  const caps = mv.caps.map((sqs) => sqs.map((s) => { const c = R.els.get(s); R.els.delete(s); return c; }).filter(Boolean));
+  R.els.set(mv.path[mv.path.length - 1], o);
+  for (let i = 1; i < mv.path.length; i++) {
+    const [x0, y0] = rpXY(R, mv.path[i - 1]), [x1, y1] = rpXY(R, mv.path[i]);
+    for (const c of caps[i - 1]) fades.push(rpTween(R, seg * 0.55 + 140, (p) => { const k = EASE(p); c._in.setAttribute("opacity", (1 - k).toFixed(3)); c._in.setAttribute("transform", "scale(" + (1 - 0.25 * k).toFixed(3) + ")"); }, seg * 0.45).then((ok) => { if (ok) c.remove(); }));
+    if (!await rpTween(R, seg, (p) => { const e = EASE(p); rpMove(o, x0 + (x1 - x0) * e, y0 + (y1 - y0) * e); })) return false;
+  }
+  if (mv.promote) rpSetPiece(R, o, mv.promote);
+  return true;
+}
+function rpTail(g, P, pos) {   // хвост моста: позиция перед последними полуходами и их пути; не годится — null
+  const t = g && g.tail;
+  if (!t || typeof t.ply !== "number" || !Array.isArray(t.moves) || t.ply + t.moves.length !== P) return null;
+  let base; try { base = decodePos(t.code); } catch (e) { return null; }
+  if (base.variant !== pos.variant || base.size !== pos.size || base.myWhite !== pos.myWhite) return null;
+  const paths = t.moves.map((m) => String(m).match(SQ_RE) || []);
+  return paths.every((p) => p.length >= 2) ? { ply: t.ply, base, paths, texts: t.moves.map(String) } : null;
+}
+function rpPaths(R, pos, P, from) {   // пути полуходов from+1..P или null
+  if (P < from) return null;
+  if (P === from) return [];
+  const t = R.tail;
+  if (t && t.ply <= from) return t.paths.slice(from - t.ply);
+  if (P === from + 1 && pos.lf && pos.lt) return [[pos.lf, pos.lt]];
+  return null;
+}
+function rpReset(R, pos, P) {   // мгновенно к позиции, очередь сбросить
+  clearTimeout(R.timer); R.gen++; R.q = []; R.cur = null; R.busy = false;
+  R.n = R.known = P;
+  rpPlace(R, pos.pieces, pos.lf, pos.lt, true);
+  rpPaint(R);
+}
+function rpFeed(R, g) {   // новый снимок партии с моста: поставить в очередь полуходы после известных или перерисовать
+  let pos; try { pos = decodePos(g.code); } catch (e) { return; }
+  const P = typeof g.plies === "number" && g.plies >= 0 ? g.plies : 0;
+  R.g = g; R.pos = pos;
+  for (const x of Array.isArray(g.plies_t) ? g.plies_t : []) if (x && typeof x.ply === "number") R.times.set(x.ply, { t: x.t, think: x.think_ms, by: x.by });
+  while (R.times.size > 400) R.times.delete(R.times.keys().next().value);
+  R.tail = rpTail(g, P, pos);
+  const gk = pos.variant + pos.size + pos.myWhite;
+  if (!R.svg || R.geoKey !== gk || !R.occ) {
+    if (R.svg) { clearTimeout(R.timer); R.gen++; }
+    rpBuild(R, pos); R.geoKey = gk;
+    if (g.status !== "ended" && R.tail && !document.hidden) rpReset(R, R.tail.base, R.tail.ply);   // вход посреди партии: с позиции хвоста
+    else { rpReset(R, pos, P); return; }
+  }
+  const paths = document.hidden ? null : rpPaths(R, pos, P, R.known);
+  const sm = paths && paths.length ? simMoves(R.occ, paths, pos.size) : null;
+  if (!paths || (paths.length && (!sm || !samePieces(sm.occ, pos.pieces))) || (!paths.length && !samePieces(R.occ, pos.pieces))) { rpReset(R, pos, P); return; }
+  if (!paths.length) { rpPaint(R); return; }
+  sm.moves.forEach((mv, i) => R.q.push({ ply: R.known + i + 1, mv, path: mv.path, segs: mv.path.length - 1, after: i === sm.moves.length - 1 ? pos.pieces : mv.after, at: null, seg: null }));
+  R.known = P;
+  rpReplan(R);
+}
+function rpAfter(occ, path) { return { pieces: occ, lf: path[0], lt: path[path.length - 1] }; }
+function rpReplan(R) {
+  if (!R.q.length) return;
+  const tOf = (ply) => { const x = R.times.get(ply); return x && typeof x.t === "number" ? x.t : null; };
+  const res = planReplay(R.busy ? R.busyEnd : 0, R.q.map((e) => ({ ply: e.ply, t: tOf(e.ply), segs: e.segs, at: e.at, seg: e.seg })), nowMs());
+  if (res.reset) {
+    clearTimeout(R.timer);
+    if (R.busy) { R.gen++; R.busy = false; if (R.cur) { const a = rpAfter(R.cur.after, R.cur.path); rpPlace(R, a.pieces, a.lf, a.lt, true); } R.cur = null; }
+    let last = null;
+    while (res.jump != null && R.q.length && R.q[0].ply <= res.jump) last = R.q.shift();
+    if (last) { R.n = last.ply; const a = rpAfter(last.after, last.path); rpPlace(R, a.pieces, a.lf, a.lt, true); }
+    rpPaint(R);
+  }
+  const at = new Map(res.items.map((it) => [it.ply, it]));
+  for (const e of R.q) { const it = at.get(e.ply); if (it) { e.at = it.at; e.seg = it.seg; } }
+  rpArm(R);
+}
+function rpArm(R) {
+  clearTimeout(R.timer);
+  if (R.busy || !R.q.length) return;
+  R.timer = setTimeout(() => { rpStep(R).catch(() => { if (R.pos) rpReset(R, R.pos, R.known); }); }, Math.max(0, (R.q[0].at || 0) - nowMs()));
+}
+async function rpStep(R) {
+  if (R.busy || !R.q.length) return;
+  const e = R.q.shift(), gen = R.gen;
+  R.cur = e; R.busy = true; R.n = e.ply; R.busyEnd = nowMs() + moveDur(e.segs, e.seg || RP.SEG_MS);
+  rpPaint(R);
+  if (motionOk()) {
+    R.hl.style.opacity = "0";
+    const fades = [];
+    if (await rpPlay(R, e.mv, e.seg || RP.SEG_MS, fades)) await Promise.all(fades);
+  }
+  if (gen !== R.gen) return;   // пока ехала — перескок или сброс
+  R.busy = false; R.cur = null;
+  const a = rpAfter(e.after, e.path);
+  rpPlace(R, a.pieces, a.lf, a.lt, true);   // сверка с позицией этого полухода
+  rpPaint(R); rpArm(R);
+}
+function rpMoveText(R, n) {   // путь показанного полухода: из хвоста моста, иначе последний ход кода
+  const t = R.tail;
+  if (t && n > t.ply && n <= t.ply + t.texts.length) return t.texts[n - t.ply - 1];
+  if (n && n === R.known && !R.q.length && R.pos && R.pos.lf && R.pos.lt) return R.pos.lf + "-" + R.pos.lt;
+  return "";
+}
+function rpBy(R, n) {
+  const x = R.times.get(n);
+  if (x && (x.by === "me" || x.by === "opp")) return x.by;
+  const mw = R.g && typeof R.g.my_white === "boolean" ? R.g.my_white : true;
+  return (n % 2 === 1) === mw ? "me" : "opp";
+}
+function rpPaint(R) {   // подпись «ход, кто сколько думал» и счёт шашек — по показанному полуходу, а не по последнему снимку
+  const g = R.g; if (!g) return;
+  const n = R.n, x = n ? R.times.get(n) : null, mv = n ? rpMoveText(R, n) : "", think = x ? fmtThink(x.think) : "";
+  if (R.thinkEl) {
+    const by = rpBy(R, n);
+    const t = n && (mv || think) ? (by === "me" ? "Бот" : "Соперник") + (mv ? ": " + mv : "") + (think ? " · " + (by === "me" ? "бот" : "соперник") + " думал " + think : "") : "";
+    if (R.thinkEl.textContent !== t) R.thinkEl.textContent = t;
+  }
+  if (R.subEl && R.occ) {
+    let mine = 0, opp = 0;
+    for (const sq in R.occ) if (R.occ[sq].toLowerCase() === (R.geo.myWhite ? "w" : "b")) mine++; else opp++;
+    const s = (g.status === "ended" ? "окончена" : "ход " + (Math.floor(n / 2) + 1)) + " · " + mine + " : " + opp;
+    if (R.subEl.textContent !== s) R.subEl.textContent = s;
+  }
+}
+function rpSync(games) {   // после каждого нового снимка: кормим воспроизведение, забываем ушедшие партии
+  const keep = new Set();
+  for (const g of games) {
+    if (!g.acct || !g.opp || !g.acct.id || !g.opp.id || !g.code) continue;
+    const k = rpKey(g); keep.add(k);
+    let R = S.rp.get(k); if (!R) S.rp.set(k, R = newRp(k));
+    try { rpFeed(R, g); } catch (e) { try { rpReset(R, R.pos, R.known); } catch (e2) { /* показываем как есть */ } }
+  }
+  for (const [k, R] of S.rp) if (!keep.has(k)) { clearTimeout(R.timer); R.gen++; S.rp.delete(k); }
+}
+document.addEventListener("visibilitychange", () => {   // вкладка скрыта — всё известное сразу
+  if (document.hidden) for (const R of S.rp.values()) if (R.svg && R.pos) rpReset(R, R.pos, R.known);
+});
+
 // ---- партия в чате: панель над лентой (данные — /mini/games, тот же снимок, что у доски)
 const SQB = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 const ROTATED = ["american"], SWAPC = { w: "b", b: "w", W: "B", B: "W" }, SVGNS = "http://www.w3.org/2000/svg";
@@ -964,7 +1273,9 @@ function gamePlayer(g, who, compact) {
 }
 function gameCard(g, compact, collapsible) {
   let pos = null; try { pos = decodePos(g.code); } catch (e) { pos = null; }
-  const bd = pos ? miniBoard(pos, compact ? 56 : 104) : null;
+  const R = pos && g.acct && g.opp ? S.rp.get(rpKey(g)) : null;   // живая доска с воспроизведением ходов; нет — статичная
+  const bd = R && R.svg ? { svg: R.svg, mine: 0, opp: 0 } : pos ? miniBoard(pos, compact ? 56 : 104) : null;
+  if (R && R.svg) { const px = String(compact ? 56 : 104); R.svg.setAttribute("width", px); R.svg.setAttribute("height", px); }
   const card = el("div", "gcard" + (compact ? " compact" : "") + (g.status === "ended" ? " ended" : "") + (collapsible && S.gCollapsed ? " collapsed" : ""));
   const moveNo = Math.floor((g.plies || 0) / 2) + 1;
   if (!compact) {
@@ -972,6 +1283,7 @@ function gameCard(g, compact, collapsible) {
     hd.appendChild(el("i", "gdot")); hd.appendChild(el("b", null, gameTitle(g)));
     const sub = el("span", "gsub"); hd.appendChild(sub);
     sub.textContent = (g.status === "ended" ? "окончена" : "ход " + moveNo) + (bd ? " · " + bd.mine + " : " + bd.opp : "");
+    if (R && R.svg) { R.subEl = sub; rpPaint(R); }
     if (collapsible) { const cl1 = clockEl(g, "me"), cl2 = clockEl(g, "opp"); cl1.className = cl2.className = "gclock"; hd.appendChild(cl1); hd.appendChild(cl2); }
     hd.appendChild(el("span", "gchev", "⌄"));
     if (collapsible) hd.addEventListener("click", () => { S.gCollapsed = !S.gCollapsed; S.gSig = ""; renderGames(); });
@@ -980,6 +1292,10 @@ function gameCard(g, compact, collapsible) {
   const body = el("div", "gbody");
   if (bd) { const bx = el("div", "gboard"); bx.appendChild(bd.svg); body.appendChild(bx); }
   const pl = el("div", "gplayers"); pl.appendChild(gamePlayer(g, "me", compact)); pl.appendChild(gamePlayer(g, "opp", compact));
+  const ser = seriesText(g), line = el("div", "gline");
+  if (ser) line.appendChild(el("span", "gser", ser));
+  const th = el("span", "gthink"); line.appendChild(th); pl.appendChild(line);
+  if (R) { R.thinkEl = th; if (compact) R.subEl = null; rpPaint(R); }
   body.appendChild(pl); card.appendChild(body);
   if (compact && g.status === "playing" && g.acct && g.opp && g.acct.id && g.opp.id) {
     const wb = el("button", "gwrite", "✉ Написать · " + (g.opp.name || "сопернику")); wb.type = "button";
@@ -1033,7 +1349,7 @@ async function refreshGames() {
     if (my !== S.gSeq) return;   // пока ждали, ушёл более новый запрос — этот ответ устарел
     if (typeof d.now === "number") S.skew = d.now - Date.now();
     if (d.same) return;
-    mergePhotos(d.photos); S.games = d.games || []; S.gh = d.h || ""; renderGames(); renderList();
+    mergePhotos(d.photos); S.games = d.games || []; S.gh = d.h || ""; rpSync(S.games); renderGames(); renderList();
   } catch (e) { if (e.status === 401 || e.status === 403) authFail(e); }
 }
 
