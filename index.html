@@ -55,10 +55,10 @@
   .games { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); gap: 18px; align-items: start; }
 
   .card { background: var(--surface); border-radius: 20px; box-shadow: var(--shadow); padding: 6px 12px 4px; min-width: 0; transition: opacity .3s; }
-  .card-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 10px; padding: 8px 2px 4px; }
-  .card-head h2 { margin: 0; font-size: 17px; font-weight: 650; letter-spacing: -.005em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .card-head .hr { display: flex; align-items: baseline; gap: 8px; flex: none; }
-  .card-head .ser { padding: 1px 9px; border-radius: 999px; font-size: 12.5px; font-weight: 650; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--bot); background: color-mix(in srgb, var(--bot) 13%, transparent); }
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 2px 10px; padding: 8px 2px 4px; }   /* одна строка постоянной высоты (line-height названия): название обрезается «…», плашка серии и контроль остаются */
+  .card-head h2 { margin: 0; min-width: 0; font-size: 17px; line-height: 26px; font-weight: 650; letter-spacing: -.005em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card-head .hr { display: flex; align-items: baseline; gap: 8px; flex: none; height: 26px; line-height: 26px; align-items: center; }
+  .card-head .ser { padding: 1px 9px; line-height: 16px; border-radius: 999px; font-size: 12.5px; font-weight: 650; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--bot); background: color-mix(in srgb, var(--bot) 13%, transparent); }
   .card-head .ser[hidden] { display: none; }
   .card-head .tc { color: var(--muted); font-size: 14px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 
@@ -128,6 +128,12 @@
   .moves .none { display: block; color: var(--muted); padding: 2px 0 6px; }
 
   /* подпись последнего проигранного полухода: кто, какой ход, сколько думал; высота постоянная — мини-доска не прыгает */
+  /* «ход 8 · шашки ●8 : ○10» — по показанному полуходу; наш аккаунт первым; высота постоянная */
+  .pstat { height: 20px; margin: 4px 2px 0; line-height: 20px; font-size: 13.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+  .pstat b { margin-left: 4px; font-weight: 650; color: var(--ink); }
+  .sd { display: inline-block; width: 10px; height: 10px; margin-left: 5px; border-radius: 50%; vertical-align: -0.5px; }
+  .sd.w { background: #f6efe0; box-shadow: inset 0 0 0 1px #9b8a6d; }
+  .sd.b { background: #2a2a2a; box-shadow: inset 0 0 0 1px #000; }
   .think { display: flex; align-items: center; gap: 7px; height: 28px; margin: 4px 2px 0; font-size: 13.5px; color: var(--muted); white-space: nowrap; overflow: hidden; font-variant-numeric: tabular-nums; }
   .think[hidden] { display: flex; visibility: hidden; }
   .think .tmv { color: var(--ink); font-weight: 650; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
@@ -447,12 +453,34 @@ function fmtThink(ms) {   // «думал 4,2 с»: до минуты — с д�
   return Math.floor(s / 60) + " мин " + String(s % 60).padStart(2, "0") + " с";
 }
 // </pure-replay>
+// <card-shared>
+// Общее для карточки партии: доска (webapp/index.html, она же в панели Dama Online) и чат (webapp/chat/index.html). Копии совпадают
+// побайтно — это проверяет tests/test_card_sync.py. Номер хода, счёт шашек и подпись считаются по ПОКАЗАННОМУ полуходу.
 function fmtPts(x) { const w = Math.floor(x); return x % 1 ? (w ? String(w) : "") + "½" : String(w); }   // очки серии: 3½, ½, 20
 function seriesText(g) {   // счёт серии реваншей в комнате, наш аккаунт первым; нет данных или игр 0 — пусто
   const s = g && g.series;
   if (!s || typeof s.me !== "number" || typeof s.opp !== "number" || !(s.games >= 1)) return "";
   return "Серия " + fmtPts(s.me) + ":" + fmtPts(s.opp);
 }
+function moveNo(n) { return n > 0 ? Math.ceil(n / 2) : 1; }   // номер хода (пара полуходов), к которому относится показанный полуход
+function countSides(occ, myWhite) {   // шашки на позиции: наш аккаунт и соперник (буквы позиции, не цвета на экране)
+  let mine = 0, opp = 0;
+  for (const sq in occ) if (occ[sq].toLowerCase() === (myWhite ? "w" : "b")) mine++; else opp++;
+  return { mine, opp };
+}
+function thinkParts(by, mv, think) {   // «Бот: g3-f4 · думал 4,7 с» тремя кусками: кто, ход, время
+  return { who: (by === "me" ? "Бот" : "Соперник") + (mv ? ":" : ""), mv: mv || "", val: think ? "думал " + think : "" };
+}
+function fillStat(box, n, ended, c, mineWhite) {   // «ход 8 · шашки ●8 : ○10»: наш аккаунт первым, кружки — цвета сторон на экране; тот же текст — не трогаем
+  const key = (ended ? "e" : moveNo(n)) + "|" + c.mine + "|" + c.opp + "|" + mineWhite;
+  if (box.dataset.k === key) return;
+  box.dataset.k = key;
+  const dot = (white) => { const i = document.createElement("i"); i.className = "sd " + (white ? "w" : "b"); return i; };
+  const num = (v) => { const b = document.createElement("b"); b.textContent = String(v); return b; };
+  box.replaceChildren(document.createTextNode((ended ? "окончена" : "ход " + moveNo(n)) + " · шашки "), dot(mineWhite), num(c.mine), document.createTextNode(" : "), dot(!mineWhite), num(c.opp));
+  box.title = "Шашки на доске: наш аккаунт " + c.mine + ", соперник " + c.opp;
+}
+// </card-shared>
 function motionOk() {
   return !document.hidden && !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
 }
@@ -551,7 +579,7 @@ async function playMove(bd, mv, seg, fades) {
 }
 const SQ_RE = /[a-j](?:10|[1-9])/g;
 const nowMs = () => Date.now() + S.skew;
-function newReplay() { return { ply: 0, known: 0, offset: 0, occ: null, q: [], cur: null, busy: false, busyEnd: 0, timer: null, gen: 0 }; }
+function newReplay() { return { shown: null, ply: 0, known: 0, offset: 0, occ: null, q: [], cur: null, busy: false, busyEnd: 0, timer: null, gen: 0 }; }
 function samePieces(a, b) {
   const ka = Object.keys(a), kb = Object.keys(b);
   return ka.length === kb.length && ka.every((s) => b[s] && b[s].toLowerCase() === a[s].toLowerCase());
@@ -583,7 +611,7 @@ function replayReset(card, pos, P) {   // мгновенно к позиции, 
   stopAnim(bd);
   rp.ply = rp.known = P;
   rp.offset = 0;
-  rp.occ = pos.pieces;
+  rp.occ = rp.shown = pos.pieces;
   place(bd, pos, false);
 }
 function replayFlush(card) {   // всё известное — сразу (вкладка скрыта)
@@ -630,7 +658,7 @@ function replan(card) {
     if (rp.busy) { rp.gen++; stopAnim(bd); rp.busy = false; if (rp.cur) place(bd, posAfter(rp.cur.after, rp.cur.path), false); rp.cur = null; }
     let last = null;
     while (res.jump != null && rp.q.length && rp.q[0].ply <= res.jump) last = rp.q.shift();
-    if (last) { rp.ply = last.ply; rp.offset = offsetOf(card, last.ply); place(bd, posAfter(last.after, last.path), false); }
+    if (last) { rp.ply = last.ply; rp.shown = last.after; rp.offset = offsetOf(card, last.ply); place(bd, posAfter(last.after, last.path), false); }
     showPly(card);
   }
   const at = new Map(res.items.map((it) => [it.ply, it]));
@@ -651,7 +679,7 @@ async function stepReplay(card) {
   const rp = card.rp, bd = card.bd;
   if (rp.busy || !rp.q.length) return;
   const e = rp.q.shift(), gen = rp.gen;
-  rp.cur = e; rp.busy = true; rp.ply = e.ply; rp.offset = offsetOf(card, e.ply);
+  rp.cur = e; rp.busy = true; rp.ply = e.ply; rp.shown = e.after; rp.offset = offsetOf(card, e.ply);
   rp.busyEnd = nowMs() + moveDur(e.segs, e.seg || RP.SEG_MS);
   showPly(card);
   if (motionOk()) {
@@ -713,6 +741,7 @@ function makeCard() {
   result.hidden = true;
   const opp = makePlayer(false), me = makePlayer(true);
   const board = h("div", "board");
+  const stat = h("p", "pstat");
   const think = h("p", "think"), tdisc = h("i", "disc"), twho = h("span", "tw"), tmv = h("b", "tmv"), tval = h("span", "tval");
   think.append(tdisc, twho, tmv, tval);
   think.hidden = true;
@@ -721,8 +750,8 @@ function makeCard() {
   const list = h("ol", "moves");
   foot.append(sum, list);
   foot.addEventListener("toggle", () => { if (foot.open) list.scrollTop = list.scrollHeight; });   // открыли — к показанному ходу
-  root.append(head, opp.el, board, think, me.el, result, foot);   // плашка итога под доской: доски соседних карточек на одной высоте
-  return { root, title, tc, ser, result, rw, rt, opp, me, board, think, tdisc, twho, tmv, tval, foot, lml, lm, more, list, code: null };
+  root.append(head, opp.el, board, stat, think, me.el, result, foot);   // плашка итога под доской: доски соседних карточек на одной высоте
+  return { root, title, tc, ser, result, rw, rt, opp, me, board, stat, think, tdisc, twho, tmv, tval, foot, lml, lm, more, list, code: null };
 }
 
 function sideName(first, variant) {   // первая сторона — белые; в английских цвета перевёрнуты (как на доске)
@@ -802,7 +831,10 @@ function showPly(card) {   // всё, что описывает доску, — 
     setCls(card.opp.el, "turn", toMove === "opp");
   }
   const mv = n ? histAt(card, n) : null;
-  setText(card.lml, n ? "Ход " + n : "Последний ход");
+  setText(card.lml, n ? "Ход " + moveNo(n) : "Последний ход");
+  { const occ = card.rp && card.rp.shown || (pos && pos.pieces), mw = g && typeof g.my_white === "boolean" ? g.my_white : pos ? pos.myWhite : true;
+    card.stat.style.visibility = occ ? "" : "hidden";
+    if (occ) fillStat(card.stat, n, ended, countSides(occ, mw), pos && ROTATED.indexOf(pos.variant) >= 0 ? !mw : mw); }
   setText(card.lm, mv || "—");
   const x = n && card.times ? card.times.get(n) : null;
   const by = n ? byOf(card, n) : null;
@@ -814,9 +846,10 @@ function showPly(card) {   // всё, что описывает доску, — 
     if (n) {
       const myWhite = g && typeof g.my_white === "boolean" ? g.my_white : pos ? pos.myWhite : true;
       card.tdisc.className = "disc " + sideName(by === "me" ? myWhite : !myWhite, pos ? pos.variant : "")[0];
-      setText(card.twho, (by === "me" ? "Бот" : "Соперник") + (mv ? ": " : ""));
-      setText(card.tmv, mv || "");
-      setText(card.tval, think ? (by === "me" ? "бот думал " : "соперник думал ") + think : "");
+      const tp = thinkParts(by, mv, think);
+      setText(card.twho, tp.who);
+      setText(card.tmv, tp.mv);
+      setText(card.tval, tp.val);
     }
   }
   fillList(card, n);
