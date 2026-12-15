@@ -122,11 +122,19 @@
   .gres.win { color: #2fa36b; background: color-mix(in srgb, #2fa36b 14%, transparent); } .gres.loss { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
   .gcard.compact .gbody { gap: 8px; } .gcard.compact .gp { padding: 1px 4px 1px 1px; } .gcard.compact .gclock { padding: 2px 6px; font-size: 13px; min-width: 52px; }
   .gcard.compact .gp .who span { display: none; }
-  .gline { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 6px; min-width: 0; padding-left: 3px; font-size: 12px; color: var(--hint); }
-  .gline:empty { display: none; }
-  .gser { flex: none; padding: 1px 8px; border-radius: 999px; font-weight: 650; font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
-  .gthink { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
-  .gthink:empty { display: none; }
+  .gline { display: flex; align-items: center; gap: 6px; min-width: 0; height: 18px; padding-left: 3px; font-size: 12px; color: var(--hint); white-space: nowrap; overflow: hidden; }
+  .gstat { height: 16px; line-height: 16px; padding-left: 3px; font-size: 12px; color: var(--hint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+  .gstat b { margin-left: 3px; font-weight: 650; color: var(--text); }
+  .sd { display: inline-block; width: 9px; height: 9px; margin-left: 4px; border-radius: 50%; vertical-align: -0.5px; border: 1px solid #7a6a50; background: #f7f0e1; }
+  .sd.b { background: #2b221c; border-color: #000; }
+  .gser { flex: none; padding: 1px 8px; border-radius: 999px; font-weight: 650; font-size: 12px; line-height: 14px; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+  .ghead .gser { margin-left: -2px; }
+  .gthink { display: flex; align-items: center; gap: 5px; flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .gthink.off { visibility: hidden; }
+  .gthink .sd { margin: 0; flex: none; }
+  .gthink .tw { flex: none; }
+  .gthink .tmv { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text); font-weight: 650; }
+  .gthink .tval { flex: none; margin-left: auto; padding-left: 4px; }
   .gboard .hlg { transition: opacity .18s; }
   .gwrite { display: block; width: 100%; margin: 6px 0 2px; padding: 7px 10px; border: 0; border-radius: 10px; font: inherit; font-size: 13.5px; font-weight: 600; color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); cursor: pointer; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .gwrite:active { background: color-mix(in srgb, var(--accent) 20%, transparent); }
@@ -822,7 +830,7 @@ function renderList() {
       r.appendChild(el("span", "t", g.opp.name || ("Игрок " + g.opp.id)));
       r.appendChild(el("span", "tm live", "● партия"));
       const ln = el("span", "ln"); ln.appendChild(piece(g.acct.id)); ln.appendChild(el("span", null, acctName(g.acct.id, g.acct.name)));
-      ln.appendChild(el("span", "last", "— " + gameTitle(g) + " · ход " + (Math.floor((g.plies || 0) / 2) + 1)));
+      ln.appendChild(el("span", "last", "— " + gameTitle(g) + " · ход " + moveNo(g.plies || 0)));
       r.appendChild(ln);
       if (d && d.unread) r.appendChild(el("span", "badge", String(d.unread))); else r.appendChild(el("span"));
       r.addEventListener("click", () => openDialog(g.acct.id, g.opp.id, g.opp.name));
@@ -1009,13 +1017,35 @@ function samePieces(a, b) {
 const SQ_RE = /[a-j](?:10|[1-9])/g;
 const nowMs = () => Date.now() + S.skew;
 function motionOk() { return !document.hidden && !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches); }
+// <card-shared>
+// Общее для карточки партии: доска (webapp/index.html, она же в панели Dama Online) и чат (webapp/chat/index.html). Копии совпадают
+// побайтно — это проверяет tests/test_card_sync.py. Номер хода, счёт шашек и подпись считаются по ПОКАЗАННОМУ полуходу.
 function fmtPts(x) { const w = Math.floor(x); return x % 1 ? (w ? String(w) : "") + "½" : String(w); }   // очки серии: 3½, ½, 20
-function seriesText(g) {
+function seriesText(g) {   // счёт серии реваншей в комнате, наш аккаунт первым; нет данных или игр 0 — пусто
   const s = g && g.series;
   if (!s || typeof s.me !== "number" || typeof s.opp !== "number" || !(s.games >= 1)) return "";
   return "Серия " + fmtPts(s.me) + ":" + fmtPts(s.opp);
 }
-function newRp(key) { return { key, geoKey: "", geo: null, svg: null, pcs: null, hl: null, els: new Map(), occ: null, n: 0, known: 0, q: [], cur: null, busy: false, busyEnd: 0, timer: null, gen: 0, times: new Map(), tail: null, pos: null, g: null, thinkEl: null, subEl: null }; }
+function moveNo(n) { return n > 0 ? Math.ceil(n / 2) : 1; }   // номер хода (пара полуходов), к которому относится показанный полуход
+function countSides(occ, myWhite) {   // шашки на позиции: наш аккаунт и соперник (буквы позиции, не цвета на экране)
+  let mine = 0, opp = 0;
+  for (const sq in occ) if (occ[sq].toLowerCase() === (myWhite ? "w" : "b")) mine++; else opp++;
+  return { mine, opp };
+}
+function thinkParts(by, mv, think) {   // «Бот: g3-f4 · думал 4,7 с» тремя кусками: кто, ход, время
+  return { who: (by === "me" ? "Бот" : "Соперник") + (mv ? ":" : ""), mv: mv || "", val: think ? "думал " + think : "" };
+}
+function fillStat(box, n, ended, c, mineWhite) {   // «ход 8 · шашки ●8 : ○10»: наш аккаунт первым, кружки — цвета сторон на экране; тот же текст — не трогаем
+  const key = (ended ? "e" : moveNo(n)) + "|" + c.mine + "|" + c.opp + "|" + mineWhite;
+  if (box.dataset.k === key) return;
+  box.dataset.k = key;
+  const dot = (white) => { const i = document.createElement("i"); i.className = "sd " + (white ? "w" : "b"); return i; };
+  const num = (v) => { const b = document.createElement("b"); b.textContent = String(v); return b; };
+  box.replaceChildren(document.createTextNode((ended ? "окончена" : "ход " + moveNo(n)) + " · шашки "), dot(mineWhite), num(c.mine), document.createTextNode(" : "), dot(!mineWhite), num(c.opp));
+  box.title = "Шашки на доске: наш аккаунт " + c.mine + ", соперник " + c.opp;
+}
+// </card-shared>
+function newRp(key) { return { key, geoKey: "", geo: null, svg: null, pcs: null, hl: null, els: new Map(), occ: null, n: 0, known: 0, q: [], cur: null, busy: false, busyEnd: 0, timer: null, gen: 0, times: new Map(), tail: null, pos: null, g: null, thinkEl: null, statEl: null, kocc: null, shown: null }; }
 function rpKey(g) { return g.acct.id + ">" + g.opp.id + "@" + g.started_at; }
 function rpBuild(R, pos) {
   const size = pos.size, c = 10, W = size * c;
@@ -1050,7 +1080,7 @@ function rpPlace(R, occ, lf, lt, hl) {   // позиция целиком; по�
   const c = R.geo.c;
   for (const sq of [lf, lt]) if (sq) { const [x, y] = rpXY(R, sq); svgEl("rect", { x: x - c / 2, y: y - c / 2, width: c, height: c, class: "hl" }, R.hl); }
   R.hl.style.opacity = hl === false ? "0" : "1";
-  R.occ = occ;
+  R.occ = R.shown = occ;   // shown — позиция показанного полухода: по ней шапка считает шашки
 }
 function rpTween(R, ms, step, delay) {   // rAF; resolve(false) — сброшен (R.gen)
   return new Promise((resolve) => {
@@ -1096,7 +1126,7 @@ function rpPaths(R, pos, P, from) {   // пути полуходов from+1..P �
 }
 function rpReset(R, pos, P) {   // мгновенно к позиции, очередь сбросить
   clearTimeout(R.timer); R.gen++; R.q = []; R.cur = null; R.busy = false;
-  R.n = R.known = P;
+  R.n = R.known = P; R.kocc = pos.pieces;
   rpPlace(R, pos.pieces, pos.lf, pos.lt, true);
   rpPaint(R);
 }
@@ -1115,11 +1145,11 @@ function rpFeed(R, g) {   // новый снимок партии с моста:
     else { rpReset(R, pos, P); return; }
   }
   const paths = document.hidden ? null : rpPaths(R, pos, P, R.known);
-  const sm = paths && paths.length ? simMoves(R.occ, paths, pos.size) : null;
-  if (!paths || (paths.length && (!sm || !samePieces(sm.occ, pos.pieces))) || (!paths.length && !samePieces(R.occ, pos.pieces))) { rpReset(R, pos, P); return; }
+  const sm = paths && paths.length ? simMoves(R.kocc, paths, pos.size) : null;   // от позиции на последнем известном полуходе, а не на показанном (доска отстаёт)
+  if (!paths || (paths.length && (!sm || !samePieces(sm.occ, pos.pieces))) || (!paths.length && !samePieces(R.kocc, pos.pieces))) { rpReset(R, pos, P); return; }
   if (!paths.length) { rpPaint(R); return; }
   sm.moves.forEach((mv, i) => R.q.push({ ply: R.known + i + 1, mv, path: mv.path, segs: mv.path.length - 1, after: i === sm.moves.length - 1 ? pos.pieces : mv.after, at: null, seg: null }));
-  R.known = P;
+  R.known = P; R.kocc = pos.pieces;
   rpReplan(R);
 }
 function rpAfter(occ, path) { return { pieces: occ, lf: path[0], lt: path[path.length - 1] }; }
@@ -1147,7 +1177,7 @@ function rpArm(R) {
 async function rpStep(R) {
   if (R.busy || !R.q.length) return;
   const e = R.q.shift(), gen = R.gen;
-  R.cur = e; R.busy = true; R.n = e.ply; R.busyEnd = nowMs() + moveDur(e.segs, e.seg || RP.SEG_MS);
+  R.cur = e; R.busy = true; R.n = e.ply; R.shown = e.after; R.busyEnd = nowMs() + moveDur(e.segs, e.seg || RP.SEG_MS);
   rpPaint(R);
   if (motionOk()) {
     R.hl.style.opacity = "0";
@@ -1172,20 +1202,22 @@ function rpBy(R, n) {
   const mw = R.g && typeof R.g.my_white === "boolean" ? R.g.my_white : true;
   return (n % 2 === 1) === mw ? "me" : "opp";
 }
-function rpPaint(R) {   // подпись «ход, кто сколько думал» и счёт шашек — по показанному полуходу, а не по последнему снимку
+function rpPaint(R) {   // подпись «кто, какой ход, сколько думал» и «ход · шашки» — по показанному полуходу и его позиции, а не по последнему снимку
   const g = R.g; if (!g) return;
   const n = R.n, x = n ? R.times.get(n) : null, mv = n ? rpMoveText(R, n) : "", think = x ? fmtThink(x.think) : "";
   if (R.thinkEl) {
-    const by = rpBy(R, n);
-    const t = n && (mv || think) ? (by === "me" ? "Бот" : "Соперник") + (mv ? ": " + mv : "") + (think ? " · " + (by === "me" ? "бот" : "соперник") + " думал " + think : "") : "";
-    if (R.thinkEl.textContent !== t) R.thinkEl.textContent = t;
+    const th = R.thinkEl, on = !!(n && (mv || think));
+    th.classList.toggle("off", !on);
+    if (on) {
+      const by = rpBy(R, n), first = by === "me" ? R.geo.myWhite : !R.geo.myWhite, p = thinkParts(by, mv, think);
+      const cl = "sd " + ((R.geo.swap ? !first : first) ? "w" : "b");
+      if (th._d.className !== cl) th._d.className = cl;
+      if (th._w.textContent !== p.who) th._w.textContent = p.who;
+      if (th._m.textContent !== p.mv) th._m.textContent = p.mv;
+      if (th._v.textContent !== p.val) th._v.textContent = p.val;
+    }
   }
-  if (R.subEl && R.occ) {
-    let mine = 0, opp = 0;
-    for (const sq in R.occ) if (R.occ[sq].toLowerCase() === (R.geo.myWhite ? "w" : "b")) mine++; else opp++;
-    const s = (g.status === "ended" ? "окончена" : "ход " + (Math.floor(n / 2) + 1)) + " · " + mine + " : " + opp;
-    if (R.subEl.textContent !== s) R.subEl.textContent = s;
-  }
+  if (R.statEl && R.shown) fillStat(R.statEl, n, g.status === "ended" && !R.busy && R.n >= R.known, countSides(R.shown, R.geo.myWhite), R.geo.swap ? !R.geo.myWhite : R.geo.myWhite);
 }
 function rpSync(games) {   // после каждого нового снимка: кормим воспроизведение, забываем ушедшие партии
   const keep = new Set();
@@ -1271,19 +1303,23 @@ function gamePlayer(g, who, compact) {
   row.appendChild(clockEl(g, who));
   return row;
 }
+function thinkEl() {   // строка подписи: кружок цвета ходившего, «Бот:», ход, время думания; высота постоянная (пустая — невидима)
+  const th = el("div", "gthink off");
+  th._d = el("i", "sd"); th._w = el("span", "tw"); th._m = el("b", "tmv"); th._v = el("span", "tval");
+  th.append(th._d, th._w, th._m, th._v);
+  return th;
+}
 function gameCard(g, compact, collapsible) {
   let pos = null; try { pos = decodePos(g.code); } catch (e) { pos = null; }
   const R = pos && g.acct && g.opp ? S.rp.get(rpKey(g)) : null;   // живая доска с воспроизведением ходов; нет — статичная
   const bd = R && R.svg ? { svg: R.svg, mine: 0, opp: 0 } : pos ? miniBoard(pos, compact ? 56 : 104) : null;
   if (R && R.svg) { const px = String(compact ? 56 : 104); R.svg.setAttribute("width", px); R.svg.setAttribute("height", px); }
   const card = el("div", "gcard" + (compact ? " compact" : "") + (g.status === "ended" ? " ended" : "") + (collapsible && S.gCollapsed ? " collapsed" : ""));
-  const moveNo = Math.floor((g.plies || 0) / 2) + 1;
+  const ser = seriesText(g);
   if (!compact) {
     const hd = el("button", "ghead"); hd.type = "button"; hd.setAttribute("aria-expanded", String(!S.gCollapsed));
     hd.appendChild(el("i", "gdot")); hd.appendChild(el("b", null, gameTitle(g)));
-    const sub = el("span", "gsub"); hd.appendChild(sub);
-    sub.textContent = (g.status === "ended" ? "окончена" : "ход " + moveNo) + (bd ? " · " + bd.mine + " : " + bd.opp : "");
-    if (R && R.svg) { R.subEl = sub; rpPaint(R); }
+    if (ser) hd.appendChild(el("span", "gser", ser));
     if (collapsible) { const cl1 = clockEl(g, "me"), cl2 = clockEl(g, "opp"); cl1.className = cl2.className = "gclock"; hd.appendChild(cl1); hd.appendChild(cl2); }
     hd.appendChild(el("span", "gchev", "⌄"));
     if (collapsible) hd.addEventListener("click", () => { S.gCollapsed = !S.gCollapsed; S.gSig = ""; renderGames(); });
@@ -1292,10 +1328,13 @@ function gameCard(g, compact, collapsible) {
   const body = el("div", "gbody");
   if (bd) { const bx = el("div", "gboard"); bx.appendChild(bd.svg); body.appendChild(bx); }
   const pl = el("div", "gplayers"); pl.appendChild(gamePlayer(g, "me", compact)); pl.appendChild(gamePlayer(g, "opp", compact));
-  const ser = seriesText(g), line = el("div", "gline");
-  if (ser) line.appendChild(el("span", "gser", ser));
-  const th = el("span", "gthink"); line.appendChild(th); pl.appendChild(line);
-  if (R) { R.thinkEl = th; if (compact) R.subEl = null; rpPaint(R); }
+  let stat = null;
+  if (!compact) { stat = el("div", "gstat"); pl.appendChild(stat); }   // «ход 8 · шашки ●8 : ○10» — своя строка постоянной высоты
+  const line = el("div", "gline");
+  if (compact && ser) line.appendChild(el("span", "gser", ser));   // в узкой карточке шапки нет — плашка серии слева в строке подписи
+  const th = thinkEl(); line.appendChild(th); pl.appendChild(line);
+  if (R && R.svg) { R.thinkEl = th; R.statEl = stat; rpPaint(R); }
+  else if (stat && pos) fillStat(stat, g.plies || 0, g.status === "ended", { mine: bd.mine, opp: bd.opp }, ROTATED.indexOf(pos.variant) >= 0 ? !pos.myWhite : pos.myWhite);
   body.appendChild(pl); card.appendChild(body);
   if (compact && g.status === "playing" && g.acct && g.opp && g.acct.id && g.opp.id) {
     const wb = el("button", "gwrite", "✉ Написать · " + (g.opp.name || "сопернику")); wb.type = "button";
