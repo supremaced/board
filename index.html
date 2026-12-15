@@ -52,6 +52,8 @@
     @keyframes pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--win) 55%, transparent); } 70%, 100% { box-shadow: 0 0 0 7px transparent; } }
   }
 
+  html { overflow-anchor: none; }
+
   .games { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); gap: 18px; align-items: start; }
 
   .card { background: var(--surface); border-radius: 20px; box-shadow: var(--shadow); padding: 6px 12px 4px; min-width: 0; transition: opacity .3s; }
@@ -979,24 +981,107 @@ function setState(kind, title, text, retry) {
   $id("retry").hidden = !retry;
 }
 
+// <scroll-anchor>
+// Якорь прокрутки: страница не должна дёргаться, когда выше места, куда смотрит владелец, что-то появилось, пропало или поменяло высоту.
+// Якорь — элемент списка, на который смотрят (первый ряд, нижний край которого ниже трети окна; в ряду — ближайший к пальцу/мыши), и его смещение от верха окна;
+// пока он виден, якорь не меняется (в сетке карточки переезжают по колонкам). После любого
+// изменения (наша правка списка — mutate; изменение размера элемента или контейнера — ResizeObserver, он срабатывает до отрисовки)
+// прокрутка возвращается так, чтобы якорь остался на месте. У самого верха страницы (до 2 px) компенсации нет — новое сверху, как в ленте.
+// Свой код, а не overflow-anchor: в WebView Telegram на iOS (WKWebView) его нет; браузерный якорь выключен (html { overflow-anchor: none }).
+// Тот же блок — в webapp/index.html и panel/app.js (tests/test_card_sync.py сверяет).
+function makeScrollAnchor(items) {
+  let a = null, depth = 0, own = -1, px = window.innerWidth / 2;   // own — позиция прокрутки после нашей же поправки; px — где владелец касался/водил мышью
+  const scrollTop = () => window.scrollY || document.documentElement.scrollTop || 0;
+  const pick = () => {
+    if (scrollTop() <= 2) return null;
+    const list = items(), y = window.innerHeight * 0.33;
+    let best = null, row = 0, dist = 0;   // верхний ряд, до которого дошло окно; в ряду (колонки сетки) — карточка ближе к пальцу/мыши
+    for (let i = 0; i < list.length; i++) {
+      const r = list[i].getBoundingClientRect();
+      if (r.bottom <= y) continue;
+      if (best && r.top > row + 2) break;
+      const d = Math.abs((r.left + r.right) / 2 - px);
+      if (!best || d < dist) { best = { el: list[i], top: r.top }; dist = d; }
+      if (!row) row = r.top;
+    }
+    return best;
+  };
+  const nextOf = (el) => { const list = items(), i = list.indexOf(el); return i >= 0 ? list[i + 1] || null : null; };
+  const fix = () => {
+    if (!a) return;
+    if (!a.el.isConnected) {   // якорь убрали — на его место встал следующий: держим его там, где стоял якорь
+      a.el = a.next && a.next.isConnected ? a.next : null;
+      if (!a.el) { a = null; return; }
+    }
+    const dy = a.el.getBoundingClientRect().top - a.top;
+    if (Math.abs(dy) > 0.25) { window.scrollBy(0, dy); own = scrollTop(); }
+    a = scrollTop() <= 2 ? null : { el: a.el, top: a.el.getBoundingClientRect().top, next: null };   // якорь прежний, пока он в окне: колонки сетки переставляются
+  };
+  const ro = typeof ResizeObserver === "function" ? new ResizeObserver(fix) : null;
+  const upd = () => { if (own >= 0 && Math.abs(scrollTop() - own) < 1) { own = -1; return; } own = -1; a = pick(); };
+  const at = (e) => { px = e.touches && e.touches[0] ? e.touches[0].clientX : e.clientX; };
+  addEventListener("scroll", upd, { passive: true });
+  addEventListener("resize", upd);
+  addEventListener("pointermove", at, { passive: true });
+  addEventListener("touchstart", at, { passive: true });
+  return {
+    mutate(fn) {
+      if (!depth++) {
+        const r = a && a.el.isConnected && scrollTop() > 2 ? a.el.getBoundingClientRect() : null;
+        if (r && r.bottom > 0 && r.top < window.innerHeight) a.next = nextOf(a.el); else a = pick();
+        if (a && !a.next) a.next = nextOf(a.el);
+      }
+      try { fn(); } finally { if (!--depth) fix(); }
+    },
+    watch(el) { if (ro) ro.observe(el); },
+    unwatch(el) { if (ro) ro.unobserve(el); },
+    fix,
+  };
+}
+// </scroll-anchor>
+const anchor = makeScrollAnchor(() => [...$id("games").children, ...$id("idleList").children]);
+anchor.watch($id("state")); anchor.watch(document.querySelector(".top"));   // плашка состояния и шапка выше карточек меняют высоту
+const GONE_MS = 25000;   // партия пропала из списка моста — карточка остаётся «Партия окончена» ещё столько
+function dropCard(key, card) {
+  if (card.rp) { clearTimeout(card.rp.timer); card.rp.gen++; }
+  if (card.bd) stopAnim(card.bd);
+  clearTimeout(card.goneTimer);
+  anchor.unwatch(card.root);
+  card.root.remove();
+  S.cards.delete(key);
+}
+function retireCard(key, card, hasNew) {   // карточки пропавшей партии: не рывком, а с пометкой и через GONE_MS (если смотрят)
+  if (card.gone) { if (hasNew || Date.now() - card.gone >= GONE_MS) dropCard(key, card); return; }
+  const r = card.root.getBoundingClientRect();
+  if (hasNew || r.top > window.innerHeight) { dropCard(key, card); return; }   // на её месте уже новая партия или карточка ниже окна
+  card.gone = Date.now();
+  card.root.classList.add("gone");
+  updateCard(card, Object.assign({}, card.game, { status: "ended" }));
+  card.goneTimer = setTimeout(() => { if (S.cards.get(key) === card && card.gone) anchor.mutate(() => dropCard(key, card)); }, GONE_MS);
+}
 function renderLive(d) {
   S.ok = true; S.had = true;
   const games = (d.games || []).filter((g) => g && g.acct);
   const box = $id("games");
-  const seen = new Set();
-  games.sort((a, b) => String(a.acct.id).localeCompare(String(b.acct.id)) || (a.started_at || 0) - (b.started_at || 0));
-  games.forEach((g, i) => {
-    const key = g.acct.id + ":" + (g.started_at || "");
-    seen.add(key);
-    let card = S.cards.get(key);
-    if (!card) { card = makeCard(); S.cards.set(key, card); }
-    card.root.classList.remove("stale");
-    updateCard(card, g);
-    if (box.children[i] !== card.root) box.insertBefore(card.root, box.children[i] || null);
+  const seen = new Set(), accts = new Set(games.map((g) => String(g.acct.id)));
+  anchor.mutate(() => {
+    for (const g of games) {
+      const key = g.acct.id + ":" + (g.started_at || "");
+      seen.add(key);
+      let card = S.cards.get(key);
+      if (!card) { card = makeCard(); S.cards.set(key, card); anchor.watch(card.root); }
+      if (card.gone) { card.gone = 0; clearTimeout(card.goneTimer); card.root.classList.remove("gone"); }
+      card.root.classList.remove("stale");
+      updateCard(card, g);
+    }
+    for (const [key, card] of [...S.cards]) if (!seen.has(key)) retireCard(key, card, accts.has(String(card.game.acct.id)));
+    // порядок устойчивый (аккаунт, начало партии), пропавшие с пометкой стоят на своих местах
+    const order = [...S.cards.entries()].map(([key, card]) => ({ card, g: card.game }));
+    order.sort((a, b) => String(a.g.acct.id).localeCompare(String(b.g.acct.id)) || (a.g.started_at || 0) - (b.g.started_at || 0));
+    order.forEach((o, i) => { if (box.children[i] !== o.card.root) box.insertBefore(o.card.root, box.children[i] || null); });
   });
-  for (const [key, card] of S.cards) if (!seen.has(key)) { if (card.rp) { clearTimeout(card.rp.timer); card.rp.gen++; } if (card.bd) stopAnim(card.bd); card.root.remove(); S.cards.delete(key); }
   if (games.length && S.snap) { S.snap.root.remove(); S.snap = null; }
-  if (games.length) setState(null);
+  if (S.cards.size) setState(null);
   else if (S.snap) setState("compact", "Сейчас партий нет", "Показан снимок позиции из ссылки.", false);
   else setState("full", "Сейчас партий нет", "Когда бот сядет за доску, партия появится здесь сама.", false);
   renderIdle(d.idle || []);
