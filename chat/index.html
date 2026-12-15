@@ -150,15 +150,60 @@
   .msg:hover .cbtn, .cbtn:focus-visible, .cbtn.done { opacity: 1; }
   .cbtn.done { color: var(--accent); }
   @media (pointer: coarse) {
-    .cbtn { right: 4px; opacity: .55; background: transparent; box-shadow: none; }
-    .msg:not(.right):not(.mine) .bub { padding-right: 30px; }
+    .cbtn, .abtn { width: 30px; height: 30px; top: 1px; opacity: .55; background: transparent; box-shadow: none; }
+    .cbtn { right: 2px; } .abtn { right: 34px; }
+    .cbtn::before, .abtn::before { content: ""; position: absolute; inset: -5px -2px; }   /* зона нажатия 40 px по высоте */
+    .msg:not(.right):not(.mine) .bub { padding-right: 66px; }
   }
-  .copybtn { flex: none; display: flex; align-items: center; gap: 5px; border: 0; border-radius: 11px; padding: 0 10px; height: 100%; min-height: 34px; cursor: pointer;
+  .abtn { position: absolute; top: 3px; right: 62px; width: 24px; height: 24px; border: 0; border-radius: 50%; background: var(--section); color: var(--hint); cursor: pointer;
+          opacity: 0; display: grid; place-items: center; padding: 0; font-size: 10.5px; font-weight: 750; letter-spacing: .02em; line-height: 1; box-shadow: 0 1px 3px rgba(0,0,0,.18); }
+  .msg:hover .abtn, .abtn:focus-visible { opacity: 1; }
+  .abtn:hover, .cbtn:hover { color: var(--accent); }
+  #dai + .conn { margin-left: 2px; } #dai { margin-left: auto; }
+  .copybtn { flex: none; display: flex; align-items: center; gap: 5px; border: 0; border-radius: 11px; padding: 0 10px; height: 100%; min-height: 40px; cursor: pointer;
              font-size: 13px; font-weight: 600; white-space: nowrap; color: var(--accent); background: color-mix(in srgb, var(--accent) 11%, transparent); }
   .copybtn:active:not(:disabled) { background: color-mix(in srgb, var(--accent) 22%, transparent); }
   .copybtn:disabled { opacity: .4; cursor: default; }
   .copybtn.done { color: #2fa36b; background: color-mix(in srgb, #2fa36b 14%, transparent); }
-  @media (max-width: 359px) { .copybtn .lbl { display: none; } }
+  @media (max-width: 419px) { .copybtn .lbl { display: none; } .copybtn::after { content: "ИИ"; } }
+  /* окно «Промпт для ИИ»: нижний лист поверх ленты (повторяет видимую область, как #app) */
+  .ai { position: fixed; left: 0; right: 0; top: var(--vvt, 0px); height: var(--vvh, var(--tg-viewport-height, 100dvh)); z-index: 8; display: flex; align-items: flex-end; justify-content: center; }
+  .aibg { position: absolute; inset: 0; background: rgba(0,0,0,.45); }
+  .aisheet { position: relative; width: 100%; max-width: 520px; max-height: 94%; display: flex; flex-direction: column; background: var(--section); color: var(--text);
+             border-radius: 18px 18px 0 0; box-shadow: 0 -4px 24px rgba(0,0,0,.28); }
+  @media (min-width: 700px) and (min-height: 640px) { .ai { align-items: center; } .aisheet { border-radius: 18px; max-height: 90%; } }
+  .aihead { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 8px 6px 18px; }
+  .aihead h2 { flex: 1; margin: 0; font-size: 17px; font-weight: 700; }
+  .aix { flex: none; width: 40px; height: 40px; border: 0; border-radius: 50%; background: var(--bg); color: var(--hint); font-size: 16px; cursor: pointer; }
+  .aibody { overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding: 2px 18px 14px; padding-bottom: 10px; display: flex; flex-direction: column; gap: 14px; }
+  .aifoot { flex: none; display: flex; flex-direction: column; gap: 2px; padding: 8px 18px max(6px, env(safe-area-inset-bottom)); border-top: 1px solid var(--sep); }
+  .ailab { display: block; margin: 0 0 6px; font-size: 12.5px; font-weight: 650; color: var(--hint); }
+  .aiacct { display: flex; flex-wrap: wrap; gap: 6px; }
+  .aiacct .chip { display: inline-flex; align-items: center; gap: 7px; min-height: 40px; padding: 0 12px 0 6px; border: 1.5px solid var(--sep); border-radius: 20px; background: none; cursor: pointer; font-weight: 600; font-size: 14px; }
+  .aiacct .chip[aria-checked="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+  .aiacct .chip.fixed { cursor: default; border-color: transparent; background: var(--bg); }
+  .aibody textarea, .aibody input[type="text"] { width: 100%; border: 1.5px solid var(--sep); border-radius: 12px; background: var(--bg); padding: 9px 12px; font-size: 16px; line-height: 1.35; outline: none; resize: none; display: block; }
+  .aibody input[type="text"] { min-height: 44px; }
+  .aibody textarea:focus, .aibody input[type="text"]:focus { border-color: var(--accent); }
+  .aichips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .aichips button { min-height: 40px; padding: 6px 12px; border: 0; border-radius: 12px; cursor: pointer; text-align: left; font-size: 13px; line-height: 1.3; color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+  .aichips button:active { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+  .aiq { display: flex; align-items: center; gap: 8px; padding: 6px 4px 6px 10px; border-left: 3px solid var(--accent); border-radius: 4px; background: color-mix(in srgb, var(--accent) 7%, transparent); }
+  .aiq .rtxt { flex: 1; min-width: 0; font-size: 13.5px; line-height: 1.35; }
+  .aiq .rtxt b { display: block; color: var(--accent); font-weight: 650; }
+  .aiq .rtxt span { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; color: var(--text); }
+  .aiq button { flex: none; width: 40px; height: 40px; border: 0; border-radius: 50%; background: none; color: var(--hint); font-size: 16px; cursor: pointer; }
+  .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 3px; background: var(--bg); border-radius: 12px; }
+  .seg button { min-height: 40px; border: 0; border-radius: 10px; background: transparent; font-weight: 600; font-size: 14.5px; color: var(--hint); cursor: pointer; }
+  .seg button[aria-checked="true"] { background: var(--section); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.14); }
+  .aimain { min-height: 50px; border: 0; border-radius: 14px; background: var(--btn); color: var(--btn-text); font-size: 16px; font-weight: 650; cursor: pointer; }
+  .aimain:active { filter: brightness(.9); }
+  .aimain.done { background: #2fa36b; color: #fff; }
+  .ailink { align-self: center; min-height: 40px; border: 0; background: none; color: var(--link); font-size: 13.5px; cursor: pointer; }
+  .aiprev { margin: 0; max-height: 34vh; overflow: auto; padding: 10px 12px; border-radius: 12px; background: var(--bg); font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+            white-space: pre-wrap; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
+  #app.locked #scroll { overflow: hidden; }
+  @media (prefers-reduced-motion: no-preference) { .aisheet { animation: sheetup .2s ease-out; } .aibg { animation: fadein .2s; } @keyframes sheetup { from { transform: translateY(40px); opacity: 0; } } @keyframes fadein { from { opacity: 0; } } }
   #v-public.gesturing .msg { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }   /* выделение запрещено только на время жеста */
   .replybar { display: flex; align-items: center; gap: 8px; padding: 2px 4px 8px 2px; }
   .replybar .rline { align-self: stretch; width: 3px; border-radius: 2px; background: var(--accent); flex: none; }
@@ -251,13 +296,14 @@
         <button role="tab" id="tab-public" aria-selected="true" data-tab="public">Общий чат</button>
         <button role="tab" id="tab-private" aria-selected="false" data-tab="private">Личные <span class="badge" id="unread" hidden></span></button>
       </div>
-      <button class="copybtn" id="copy10" type="button" title="Скопировать последние 10 сообщений" aria-label="Скопировать последние 10 сообщений" disabled><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15V6.5A2.5 2.5 0 0 1 7.5 4H15"/></svg><span class="lbl">Скопировать 10</span></button>
+      <button class="copybtn" id="copy10" type="button" title="Промпт для ИИ: окно с характером аккаунта и историей чата" aria-label="Промпт для ИИ" disabled><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="currentColor"><path d="M12 2l1.9 5.6L19.5 9.5l-5.6 1.9L12 17l-1.9-5.6L4.5 9.5l5.6-1.9z"/><path d="M19 14l.9 2.6 2.6.9-2.6.9L19 21l-.9-2.6-2.6-.9 2.6-.9z"/></svg><span class="lbl">Промпт для ИИ</span></button>
       <span class="conn" id="conn" title="Связь с мостом"></span>
     </div>
     <div class="dhead" id="dhead" hidden>
       <button class="back" id="back" type="button" aria-label="Назад к диалогам">‹ Назад</button>
       <span id="dava"></span>
       <div class="who"><b id="dname"></b><span id="dsub"></span></div>
+      <button class="copybtn" id="dai" type="button" title="Промпт для ИИ по этой переписке" aria-label="Промпт для ИИ по этой переписке"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="currentColor"><path d="M12 2l1.9 5.6L19.5 9.5l-5.6 1.9L12 17l-1.9-5.6L4.5 9.5l5.6-1.9z"/><path d="M19 14l.9 2.6 2.6.9-2.6.9L19 21l-.9-2.6-2.6-.9 2.6-.9z"/></svg><span class="lbl">Промпт для ИИ</span></button>
       <span class="conn" id="conn2"></span>
     </div>
   </header>
@@ -281,6 +327,27 @@
       </button>
     </form>
   </footer>
+</div>
+<div class="ai" id="ai" hidden>
+  <div class="aibg" id="aibg"></div>
+  <div class="aisheet" role="dialog" aria-modal="true" aria-labelledby="ai-h">
+    <div class="aihead"><h2 id="ai-h">Промпт для ИИ</h2><button class="aix" id="aix" type="button" aria-label="Закрыть">✕</button></div>
+    <div class="aibody" id="aibody">
+      <div><span class="ailab" id="ai-l1">Писать от аккаунта</span><div class="aiacct" id="aiacct" role="radiogroup" aria-labelledby="ai-l1"></div></div>
+      <div><label class="ailab" for="aipersona">Характер аккаунта</label>
+        <textarea id="aipersona" rows="3" maxlength="1000" placeholder="Кто он, как пишет: возраст, словечки, ошибки, КАПС. Запоминается для аккаунта"></textarea>
+        <div class="aichips" id="aichips"></div></div>
+      <div id="aiqsec" hidden><span class="ailab">Ответить на</span><div class="aiq"><div class="rtxt"><b id="aiqn"></b><span id="aiqt"></span></div><button id="aiqx" type="button" aria-label="Убрать цитату">✕</button></div></div>
+      <div><label class="ailab" for="aiwish">Пожелание (необязательно)</label><input id="aiwish" type="text" maxlength="200" autocomplete="off" placeholder="Например: по-дедовски, посильнее"></div>
+      <div><span class="ailab" id="ai-l2">Сколько сообщений истории</span><div class="seg" id="aiseg" role="radiogroup" aria-labelledby="ai-l2">
+        <button type="button" role="radio" data-n="10" aria-checked="true">10</button><button type="button" role="radio" data-n="20" aria-checked="false">20</button></div></div>
+      <pre class="aiprev" id="aiprev" hidden></pre>
+    </div>
+    <div class="aifoot">
+      <button class="aimain" id="aicopy" type="button">Скопировать промпт</button>
+      <button class="ailink" id="aishow" type="button" aria-expanded="false">Показать промпт</button>
+    </div>
+  </div>
 </div>
 <div class="gate" id="gate">
   <div><span class="piece big d">♛</span><h2 id="gate-h">Подключение к мосту</h2><p id="gate-p">Секунду…</p><button id="gate-b" type="button" hidden>Повторить</button></div>
@@ -318,7 +385,7 @@ const ST = { ok: "✓", sent: "⏳", unconf: "⚠️" };
 const ST_TITLE = { ok: "Доставлено на сайт", sent: "Отправляется", unconf: "Сайт не подтвердил" };
 const S = { api: null, init: "", tg: null, me: null, accts: [], photos: new Map(), avFail: new Map(), avOk: new Set(), games: [], gh: "", skew: 0, gCollapsed: false, gOpen: false, gSig: "", gSeq: 0, gAt: 0, tab: "public", dlg: null,
             pub: [], pubIds: new Set(), dialogs: [], dmsgs: [], last: 0, from: null, drafts: {}, fails: 0, sending: false, loopOn: false,
-            noteMsg: null, noteUntil: 0, reply: null, newCount: 0, atBottom: true };
+            noteMsg: null, noteUntil: 0, reply: null, ai: null, newCount: 0, atBottom: true };
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -465,14 +532,161 @@ async function copyMsg(m, btn) {
   if (ok && btn) { const old = btn.textContent; btn.textContent = "✓"; setTimeout(() => { btn.textContent = ""; btn.insertAdjacentHTML("beforeend", COPY_ICON); }, 1600); }
   copyDone(ok, "Сообщение скопировано", btn);
 }
-function lastTen() {   // последние 10 сообщений ленты, от старого к новому: «ЧЧ:ММ Ник: текст», по строке на сообщение
-  return S.pub.slice(-10).map((m) => hm(m.time) + " " + cleanNick(m.userName || ("Игрок " + m.userId)) + ": " + String(m.text || "").replace(/\s+/g, " ").trim()).join("\n");
+// ---- «Промпт для ИИ»: окно с характером аккаунта, пожеланием и историей (общий чат или личная переписка) -> готовый текст для Claude
+const PERSONAS = [
+  "Дед 70 лет, 40 лет в шашках, плохо видит, пишет с ошибками (ти, знаеш, скозал), КАПС для выделения",
+  "Дерзкий школьник, пишет без запятых и строчными",
+  "Вежливый профессор, витиевато и с иронией",
+  "Весёлый тролль, всё переводит в шутку",
+];
+const flatTx = (t) => String(t || "").replace(/[—–]/g, "-").replace(/[«»]/g, '"').replace(/\s+/g, " ").trim();   // ИИ не должен перенимать длинные тире и ёлочки из чужих строк
+function aiPrompt(o) {
+  o = o || {};
+  const uid = o.uid != null ? o.uid : sender(), n = o.n === 20 ? 20 : 10, dlg = S.dlg;
+  const a = S.accts.find((x) => x.uid === String(uid)), me = flatTx(cleanNick((a && a.name) || "")), meL = me.toLowerCase();
+  const nickOf = (m) => flatTx(cleanNick(m.userName || ("Игрок " + m.userId)));
+  let rows, peer = "";
+  if (dlg) {
+    peer = flatTx(cleanNick(dlg.peerName || ("Игрок " + dlg.peer)));
+    rows = S.dmsgs.map((m) => ({ t: m.time, nick: m.mine ? (me || "Я") : peer, mine: !!m.mine, text: flatTx(m.text), toMe: false }));
+  } else {
+    rows = S.pub.map((m) => {
+      const mn = (m.acct != null && String(m.acct) === String(uid)) || (!!meL && nickOf(m).toLowerCase() === meL), p = mn ? null : parseReply(m.text);
+      return { t: m.time, nick: nickOf(m), mine: mn, text: flatTx(m.text), toMe: !!(p && meL && flatTx(cleanNick(p.nick)).toLowerCase() === meL) };
+    });
+  }
+  const line = (r) => "[" + hm(r.t) + "] " + r.nick + (r.mine ? " (это я)" : "") + ": " + r.text;
+  const last = rows.slice(-n), older = rows.slice(0, -n).filter((r) => r.mine).slice(-8);
+  const persona = flatTx(o.persona).slice(0, 1000).replace(/\.+$/, ""), wish = flatTx(o.wish).slice(0, 200), msg = o.msg;
+  const L = ['Помоги ответить в чате сайта онлайн-шашек. Я пишу ' + (me ? 'от аккаунта "' + me + '"' : "от своего аккаунта") + "."];
+  if (persona) L.push("Мой персонаж: " + persona + ". Держись этого образа во всём: возраст, характер, словечки, ошибки в словах.");
+  L.push("Сейчас " + hm(Date.now()) + ". " + (dlg ? "Личная переписка с " + peer : "Общий чат") + ", " + (last.length === 1 ? "последнее сообщение" : "последние " + last.length + " " + (last.length % 10 >= 2 && last.length % 10 <= 4 && (last.length < 10 || last.length > 20) ? "сообщения" : "сообщений")) + " от старых к новым:");
+  if (last.length) for (const r of last) L.push(line(r) + (r.toMe ? "  ← обращается ко мне" : "")); else L.push("(сообщений пока нет)");
+  if (older.length) L.push("Как я обычно пишу (мои прошлые сообщения):", ...older.map((r) => "- " + r.text));
+  if (msg) L.push("Ответить нужно на это сообщение: [" + hm(msg.time) + "] " + flatTx(msg.nick) + ": " + flatTx(msg.text));
+  if (wish) L.push("Пожелание: " + wish);
+  L.push("",
+    "Дай 3 варианта моего ответа, разных по настроению, чтобы я выбрал.",
+    "Как писать:",
+    "- Как живой человек в чате, от моего лица. Копируй мою манеру из персонажа и моих сообщений: регистр, КАПС для выделения, пунктуацию, ошибки, словечки. Если нет ни персонажа, ни моих сообщений, подстройся под тон чата.",
+    "- Главное: смешно и метко. Цепляйся за конкретные слова собеседника, переворачивай его аргументы, подкалывай.",
+    "- Коротко: 1-2 предложения, до 120 символов (больше сайт режет на части).");
+  if (!dlg) L.push("- Если отвечаешь конкретному человеку, можно начать с его ника и запятой.");
+  L.push(
+    '- Никаких признаков ИИ: без длинных тире, без кавычек-ёлочек, без "Конечно" и вежливых оборотов, без идеальной пунктуации, если я так не пишу. Не говори, что ты ИИ.',
+    "- Не выдумывай обо мне фактов, которые противоречат персонажу и истории.",
+    "Ответ: только 3 варианта, каждый с новой строки через пустую строку, без нумерации, кавычек и пояснений.");
+  return L.join("\n");
 }
-async function copyLastTen() {
-  if (!S.pub.length) return;
-  const btn = $("copy10"), ok = await copyText(lastTen());
-  if (ok) { const l = btn.querySelector(".lbl"), old = l.textContent; l.textContent = "Скопировано"; setTimeout(() => { l.textContent = old; }, 1800); }
-  copyDone(ok, "Скопировано сообщений: " + Math.min(10, S.pub.length), btn);
+// хранилище настроек: CloudStorage Telegram (синхронизируется между устройствами), иначе localStorage
+const aiKey = (p, uid) => p + "_" + String(uid || "none").replace(/[^A-Za-z0-9_-]/g, "_");
+function cloudOK() { const g = S.tg; try { return !!(g && g.CloudStorage && g.isVersionAtLeast && g.isVersionAtLeast("6.9")); } catch (e) { return false; } }
+function lsGet(k) { try { return localStorage.getItem("chat." + k) || ""; } catch (e) { return ""; } }
+function lsSet(k, v) { try { localStorage.setItem("chat." + k, v); } catch (e) { /* приватный режим */ } }
+function setStore(k, v) { lsSet(k, v); if (cloudOK()) { try { S.tg.CloudStorage.setItem(k, v, () => {}); } catch (e) { /* нет */ } } }
+function getStore(k, cb) {
+  cb(lsGet(k));
+  if (cloudOK()) { try { S.tg.CloudStorage.getItem(k, (err, val) => { if (!err && val && val !== lsGet(k)) { lsSet(k, val); cb(val); } }); } catch (e) { /* нет */ } }
+}
+function syncBack() {
+  const bb = S.tg && S.tg.BackButton;
+  if (bb) { try { (S.dlg || S.ai) ? bb.show() : bb.hide(); } catch (e) { /* старый клиент */ } }
+}
+function aiMsgOf(m, fromDlg) {   // сообщение, на которое отвечаем: ник, время, текст
+  return { nick: fromDlg ? (S.dlg.peerName || ("Игрок " + S.dlg.peer)) : (m.userName || ("Игрок " + m.userId)), time: m.time, text: String(m.text || "") };
+}
+function openAi(m) {
+  if (S.ai) return;
+  const uid = sender() || "";
+  const n = lsGet("ain") === "20" ? 20 : 10;
+  S.ai = { uid, msg: m ? aiMsgOf(m, !!S.dlg) : null, n, dlg: S.dlg, dirty: false };
+  $("ai").hidden = false; $("app").classList.add("locked"); syncBack(); haptic("tap");
+  $("aiprev").hidden = true; $("aishow").textContent = "Показать промпт"; $("aishow").setAttribute("aria-expanded", "false");
+  $("aicopy").textContent = "Скопировать промпт"; $("aicopy").classList.remove("done");
+  renderAi(); fillAi();
+}
+function closeAi() {
+  if (!S.ai) return;
+  S.ai = null; $("ai").hidden = true; $("app").classList.remove("locked"); syncBack();
+  if (document.activeElement && document.activeElement.blur && $("ai").contains(document.activeElement)) document.activeElement.blur();
+}
+function fillAi() {   // характер и пожелание выбранного аккаунта
+  const A = S.ai, uid = A.uid; A.dirty = false;
+  const pe = $("aipersona"), wi = $("aiwish");
+  pe.value = ""; wi.value = "";
+  getStore(aiKey("persona", uid), (v) => { if (S.ai === A && A.uid === uid && !A.dirty) { pe.value = v.slice(0, 1000); refreshPrev(); } });
+  getStore(aiKey("wish", uid), (v) => { if (S.ai === A && A.uid === uid && !A.dirtyW) { wi.value = v.slice(0, 200); refreshPrev(); } });
+  A.dirtyW = false; refreshPrev();
+}
+function renderAi() {
+  const A = S.ai; if (!A) return;
+  const box = $("aiacct"); box.textContent = "";
+  const pick = !S.dlg && S.accts.length > 1;
+  const list = pick ? S.accts : S.accts.filter((a) => a.uid === String(A.uid));
+  for (const a of (list.length ? list : [{ uid: A.uid, name: "Аккаунт не выбран" }])) {
+    const b = el("button", "chip" + (pick ? "" : " fixed")); b.type = "button"; b.setAttribute("role", "radio"); b.setAttribute("aria-checked", String(a.uid === A.uid));
+    b.dataset.uid = a.uid;
+    if (a.uid) b.appendChild(acctIcon(a.uid, 28, false));
+    b.appendChild(el("span", null, cleanNick(a.name)));
+    if (pick) b.addEventListener("click", () => {
+      if (a.uid === A.uid) return;
+      setFrom(a.uid); A.uid = a.uid; renderAi(); fillAi();
+    }); else b.disabled = true;
+    box.appendChild(b);
+  }
+  const ch = $("aichips"); ch.textContent = "";
+  for (const p of PERSONAS) {
+    const b = el("button", null, p); b.type = "button";
+    b.addEventListener("click", () => {
+      const pe = $("aipersona"), cur = pe.value.trim();
+      pe.value = (cur ? cur + (/[.!?]$/.test(cur) ? " " : ". ") + p : p).slice(0, 1000);
+      A.dirty = true; setStore(aiKey("persona", A.uid), pe.value); haptic("tap"); refreshPrev();
+    });
+    ch.appendChild(b);
+  }
+  $("aiqsec").hidden = !A.msg;
+  if (A.msg) { $("aiqn").textContent = A.msg.nick; $("aiqt").textContent = flatTx(A.msg.text); }
+  for (const b of $("aiseg").children) b.setAttribute("aria-checked", String(Number(b.dataset.n) === A.n));
+}
+function aiOpts() { const A = S.ai; return { uid: A.uid, n: A.n, msg: A.msg, persona: $("aipersona").value, wish: $("aiwish").value }; }
+function refreshPrev() { if (S.ai && !$("aiprev").hidden) $("aiprev").textContent = aiPrompt(aiOpts()); }
+async function copyAi() {
+  if (!S.ai) return;
+  const text = aiPrompt(aiOpts()), btn = $("aicopy"), ok = await copyText(text);
+  if (ok) {
+    haptic("ok"); btn.textContent = "Скопировано ✓"; btn.classList.add("done");
+    setTimeout(() => { btn.textContent = "Скопировать промпт"; btn.classList.remove("done"); }, 2000);
+  } else {
+    btn.textContent = "Не вышло, выделите текст ниже";
+    const pv = $("aiprev"); pv.hidden = false; pv.textContent = text; $("aishow").textContent = "Скрыть промпт"; $("aishow").setAttribute("aria-expanded", "true");
+    setTimeout(() => { btn.textContent = "Скопировать промпт"; }, 3500);
+  }
+}
+function setupAi() {
+  $("aix").addEventListener("click", closeAi);
+  $("aibg").addEventListener("click", closeAi);
+  $("aiqx").addEventListener("click", () => { if (!S.ai) return; S.ai.msg = null; renderAi(); refreshPrev(); });
+  $("aicopy").addEventListener("click", copyAi);
+  $("aishow").addEventListener("click", () => {
+    const pv = $("aiprev"), open = pv.hidden;
+    pv.hidden = !open; $("aishow").textContent = open ? "Скрыть промпт" : "Показать промпт"; $("aishow").setAttribute("aria-expanded", String(open));
+    if (open) pv.textContent = aiPrompt(aiOpts());
+  });
+  for (const b of $("aiseg").children) b.addEventListener("click", () => {
+    if (!S.ai) return; S.ai.n = Number(b.dataset.n) === 20 ? 20 : 10; lsSet("ain", String(S.ai.n)); renderAi(); refreshPrev();
+  });
+  let tp = 0, tw = 0;
+  $("aipersona").addEventListener("input", () => {
+    if (!S.ai) return; S.ai.dirty = true; refreshPrev();
+    const uid = S.ai.uid, v = $("aipersona").value; clearTimeout(tp); tp = setTimeout(() => setStore(aiKey("persona", uid), v), 250);
+  });
+  $("aiwish").addEventListener("input", () => {
+    if (!S.ai) return; S.ai.dirtyW = true; refreshPrev();
+    const uid = S.ai.uid, v = $("aiwish").value; clearTimeout(tw); tw = setTimeout(() => setStore(aiKey("wish", uid), v), 250);
+  });
+  for (const id of ["aipersona", "aiwish"]) $(id).addEventListener("focus", () => setTimeout(() => { try { $(id).scrollIntoView({ block: "nearest" }); } catch (e) { /* нет */ } }, 300));
+  $("copy10").addEventListener("click", () => openAi(null));
+  $("dai").addEventListener("click", () => openAi(null));
 }
 function updateCopyBtn() { const b = $("copy10"); if (b) { b.hidden = S.tab !== "public" || !!S.dlg; b.disabled = !S.pub.length; } }
 const COPY_ICON = "<svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" aria-hidden=\"true\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"9\" y=\"9\" width=\"11\" height=\"11\" rx=\"2.5\"/><path d=\"M5 15V6.5A2.5 2.5 0 0 1 7.5 4H15\"/></svg>";
@@ -556,6 +770,9 @@ function pubNode(m, prev) {
     cb.insertAdjacentHTML("beforeend", COPY_ICON);
     cb.addEventListener("click", () => copyMsg(m, cb));
     b.appendChild(cb);
+    const ab = el("button", "abtn", "ИИ"); ab.type = "button"; ab.title = "Промпт для ИИ: ответить на это сообщение"; ab.setAttribute("aria-label", "Промпт для ИИ: ответить на сообщение " + (m.userName || m.userId));
+    ab.addEventListener("click", () => openAi(m));
+    b.appendChild(ab);
   }
   row.appendChild(b);
   return row;
@@ -633,6 +850,12 @@ function dmNode(m, prev) {
   if (m.mine && m.st) { const s = el("span", "st" + (m.st === "unconf" ? " bad" : ""), ST[m.st] || ""); s.title = ST_TITLE[m.st] || ""; meta.appendChild(s); }
   b.appendChild(meta);
   b.appendChild(el("span", "text", m.text));
+  if (!m.mine) {
+    const cb = el("button", "cbtn"); cb.type = "button"; cb.title = "Копировать сообщение"; cb.setAttribute("aria-label", "Копировать сообщение");
+    cb.insertAdjacentHTML("beforeend", COPY_ICON); cb.addEventListener("click", () => copyMsg(m, cb)); b.appendChild(cb);
+    const ab = el("button", "abtn", "ИИ"); ab.type = "button"; ab.title = "Промпт для ИИ: ответить на это сообщение"; ab.setAttribute("aria-label", "Промпт для ИИ: ответить на это сообщение");
+    ab.addEventListener("click", () => openAi(m)); b.appendChild(ab);
+  }
   row.appendChild(b);
   return row;
 }
@@ -826,8 +1049,9 @@ function showView() {
   $("pill").hidden = true; S.newCount = 0;
   if (inDlg || S.tab !== "public") S.reply = null;
   for (const b of document.querySelectorAll(".tabs button")) b.setAttribute("aria-selected", String(b.dataset.tab === S.tab));
+  if (S.ai && S.ai.dlg !== S.dlg) closeAi();
   const bb = S.tg && S.tg.BackButton;
-  if (bb) { try { inDlg ? bb.show() : bb.hide(); } catch (e) { /* старый клиент */ } }
+  syncBack();
   $("back").hidden = !!bb;
   if (inDlg) {
     const dv = $("dava"); dv.textContent = ""; dv.appendChild(avatar(S.dlg.peer, S.dlg.peerName, "s"));
@@ -853,6 +1077,7 @@ function limitText(a) {
   if (a.chat_opens_at && a.chat_opens_at > Date.now()) return "Сайт откроет чат аккаунту " + a.name + " " + opensText(a.chat_opens_at) + " (сутки после регистрации)";
   return null;
 }
+function setFrom(uid) { S.from = uid; S.noteMsg = null; try { localStorage.setItem("chat.from", uid); } catch (e) { /* нет */ } renderPieces(); renderComposer(); }
 function renderPieces() {
   const box = $("pieces"); box.textContent = "";
   for (const a of S.accts) {
@@ -865,7 +1090,7 @@ function renderPieces() {
     }
     b.appendChild(p); b.appendChild(el("span", null, a.name));
     b.title = a.name + (a.online ? "" : " — не на связи");
-    b.addEventListener("click", () => { S.from = a.uid; S.noteMsg = null; try { localStorage.setItem("chat.from", a.uid); } catch (e) { /* нет */ } renderPieces(); renderComposer(); });
+    b.addEventListener("click", () => setFrom(a.uid));
     box.appendChild(b);
   }
 }
@@ -1014,7 +1239,7 @@ function boot(tg) {
       tg.ready(); tg.expand();
       if (tg.isVersionAtLeast && tg.isVersionAtLeast("7.7") && tg.disableVerticalSwipes) tg.disableVerticalSwipes();
       tg.onEvent("themeChanged", () => applyTheme(tg));
-      if (tg.BackButton) tg.BackButton.onClick(() => { if (S.dlg) closeDialog(); });
+      if (tg.BackButton) tg.BackButton.onClick(() => { if (S.ai) closeAi(); else if (S.dlg) closeDialog(); });
     } catch (e) { /* старый клиент */ }
   }
   S.init = (tg && tg.initData) || hashParams().get("tgWebAppData") || "";
@@ -1027,7 +1252,7 @@ function boot(tg) {
     if (!d || b.scrollWidth <= b.clientWidth) return;
     e.preventDefault(); b.scrollLeft += e.deltaMode === 1 ? d * 30 : d;
   }, { passive: false });
-  $("copy10").addEventListener("click", copyLastTen);
+  setupAi();
   $("scroll").addEventListener("scroll", () => { S.atBottom = nearBottom(); if (S.atBottom) { $("pill").hidden = true; S.newCount = 0; } }, { passive: true });
   if (window.ResizeObserver) new ResizeObserver(() => { if (S.atBottom && feedView()) { const s = $("scroll"); s.scrollTop = s.scrollHeight; } }).observe($("scroll"));   // композер вырос — лента остаётся внизу
   const vv = window.visualViewport;   // клавиатура: высота страницы = видимая область
@@ -1047,7 +1272,7 @@ function boot(tg) {
   $("rx").addEventListener("pointerdown", (e) => e.preventDefault());
   setupReplyGestures();
   $("rx").addEventListener("click", cancelReply);
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && S.reply) { e.preventDefault(); cancelReply(); } });
+  document.addEventListener("keydown", (e) => { if (e.key !== "Escape") return; if (S.ai) { e.preventDefault(); closeAi(); } else if (S.reply) { e.preventDefault(); cancelReply(); } });
   const t = $("text");
   t.addEventListener("input", () => { S.drafts[draftKey()] = t.value; saveDrafts(); autosize(); renderComposer(); });
   t.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); } });
