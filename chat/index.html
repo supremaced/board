@@ -144,6 +144,21 @@
   .msg:hover .rbtn, .rbtn:focus-visible { opacity: 1; }
   .msg.swiping { transition: none; }
   @media (pointer: coarse) { .rbtn { display: none; } }
+  /* копирование: у сообщений собеседников — иконка у пузыря (на десктопе по наведению, на телефоне всегда, приглушённая); вверху — «Скопировать 10» */
+  .cbtn { position: absolute; top: 3px; right: 33px; width: 24px; height: 24px; border: 0; border-radius: 50%; background: var(--section); color: var(--hint); cursor: pointer;
+          opacity: 0; display: grid; place-items: center; padding: 0; font-size: 13px; line-height: 1; box-shadow: 0 1px 3px rgba(0,0,0,.18); }
+  .msg:hover .cbtn, .cbtn:focus-visible, .cbtn.done { opacity: 1; }
+  .cbtn.done { color: var(--accent); }
+  @media (pointer: coarse) {
+    .cbtn { right: 4px; opacity: .55; background: transparent; box-shadow: none; }
+    .msg:not(.right):not(.mine) .bub { padding-right: 30px; }
+  }
+  .copybtn { flex: none; display: flex; align-items: center; gap: 5px; border: 0; border-radius: 11px; padding: 0 10px; height: 100%; min-height: 34px; cursor: pointer;
+             font-size: 13px; font-weight: 600; white-space: nowrap; color: var(--accent); background: color-mix(in srgb, var(--accent) 11%, transparent); }
+  .copybtn:active:not(:disabled) { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+  .copybtn:disabled { opacity: .4; cursor: default; }
+  .copybtn.done { color: #2fa36b; background: color-mix(in srgb, #2fa36b 14%, transparent); }
+  @media (max-width: 359px) { .copybtn .lbl { display: none; } }
   #v-public.gesturing .msg { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }   /* выделение запрещено только на время жеста */
   .replybar { display: flex; align-items: center; gap: 8px; padding: 2px 4px 8px 2px; }
   .replybar .rline { align-self: stretch; width: 3px; border-radius: 2px; background: var(--accent); flex: none; }
@@ -236,6 +251,7 @@
         <button role="tab" id="tab-public" aria-selected="true" data-tab="public">Общий чат</button>
         <button role="tab" id="tab-private" aria-selected="false" data-tab="private">Личные <span class="badge" id="unread" hidden></span></button>
       </div>
+      <button class="copybtn" id="copy10" type="button" title="Скопировать последние 10 сообщений" aria-label="Скопировать последние 10 сообщений" disabled><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15V6.5A2.5 2.5 0 0 1 7.5 4H15"/></svg><span class="lbl">Скопировать 10</span></button>
       <span class="conn" id="conn" title="Связь с мостом"></span>
     </div>
     <div class="dhead" id="dhead" hidden>
@@ -426,6 +442,41 @@ function pillShow() {
 function haptic(kind) {
   try { const h = S.tg && S.tg.HapticFeedback; if (!h) return; if (kind === "ok") h.notificationOccurred("success"); else h.impactOccurred("light"); } catch (e) { /* старый клиент */ }
 }
+// ---- копирование (в Telegram WebView clipboard API бывает недоступен или отклонён — запасной путь через textarea)
+async function copyText(s) {
+  try { if (navigator.clipboard && window.isSecureContext !== false) { await navigator.clipboard.writeText(s); return true; } } catch (e) { /* ниже запасной путь */ }
+  const prev = document.activeElement, ta = document.createElement("textarea");
+  ta.value = s; ta.readOnly = true; ta.setAttribute("aria-hidden", "true");
+  ta.style.cssText = "position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;font-size:16px";
+  document.body.appendChild(ta);
+  let ok = false;
+  try { ta.focus({ preventScroll: true }); ta.select(); ta.setSelectionRange(0, s.length); ok = document.execCommand("copy"); } catch (e) { ok = false; }
+  ta.remove();
+  try { if (prev && prev !== document.body && prev.focus) prev.focus({ preventScroll: true }); } catch (e) { /* нет */ }
+  return ok;
+}
+function copyDone(ok, okMsg, btn) {
+  if (ok) { haptic("ok"); note(okMsg, false, 2500); } else note("Не удалось скопировать — выделите текст вручную", true, 4000);
+  setTimeout(() => { if (S.noteMsg && Date.now() >= S.noteUntil) renderComposer(); }, 2600);
+  if (ok && btn) { btn.classList.add("done"); setTimeout(() => btn.classList.remove("done"), 1600); }
+}
+async function copyMsg(m, btn) {
+  const ok = await copyText(String(m.text || ""));
+  if (ok && btn) { const old = btn.textContent; btn.textContent = "✓"; setTimeout(() => { btn.textContent = ""; btn.insertAdjacentHTML("beforeend", COPY_ICON); }, 1600); }
+  copyDone(ok, "Сообщение скопировано", btn);
+}
+function lastTen() {   // последние 10 сообщений ленты, от старого к новому: «ЧЧ:ММ Ник: текст», по строке на сообщение
+  return S.pub.slice(-10).map((m) => hm(m.time) + " " + cleanNick(m.userName || ("Игрок " + m.userId)) + ": " + String(m.text || "").replace(/\s+/g, " ").trim()).join("\n");
+}
+async function copyLastTen() {
+  if (!S.pub.length) return;
+  const btn = $("copy10"), ok = await copyText(lastTen());
+  if (ok) { const l = btn.querySelector(".lbl"), old = l.textContent; l.textContent = "Скопировано"; setTimeout(() => { l.textContent = old; }, 1800); }
+  copyDone(ok, "Скопировано сообщений: " + Math.min(10, S.pub.length), btn);
+}
+function updateCopyBtn() { const b = $("copy10"); if (b) { b.hidden = S.tab !== "public" || !!S.dlg; b.disabled = !S.pub.length; } }
+const COPY_ICON = "<svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" aria-hidden=\"true\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"9\" y=\"9\" width=\"11\" height=\"11\" rx=\"2.5\"/><path d=\"M5 15V6.5A2.5 2.5 0 0 1 7.5 4H15\"/></svg>";
+
 // ---- ники и ответы: «Ник, текст»
 const NICKS = new Set(); let nickList = null;
 const cleanNick = (n) => String(n || "").replace(/[\r\n\t]+/g, " ").trim();   // одинаково при запоминании и при ответе: пробелы внутри не схлопываются
@@ -500,11 +551,17 @@ function pubNode(m, prev) {
   const rb = el("button", "rbtn", "↩"); rb.type = "button"; rb.title = "Ответить"; rb.setAttribute("aria-label", "Ответить: " + (m.userName || m.userId));
   rb.addEventListener("click", () => startReply(m));
   b.appendChild(rb);
+  if (!own) {
+    const cb = el("button", "cbtn"); cb.type = "button"; cb.title = "Копировать сообщение"; cb.setAttribute("aria-label", "Копировать сообщение: " + (m.userName || m.userId));
+    cb.insertAdjacentHTML("beforeend", COPY_ICON);
+    cb.addEventListener("click", () => copyMsg(m, cb));
+    b.appendChild(cb);
+  }
   row.appendChild(b);
   return row;
 }
 function renderPublic() {
-  const box = $("v-public"); box.textContent = "";
+  const box = $("v-public"); box.textContent = ""; updateCopyBtn();
   if (!S.pub.length) { const e = el("div", "empty"); e.appendChild(el("b", null, "Сообщений пока нет")); e.appendChild(document.createTextNode("Напишите первым — выберите шашку аккаунта внизу.")); box.appendChild(e); return; }
   let prev = null;
   for (const m of S.pub) {
@@ -514,7 +571,7 @@ function renderPublic() {
 }
 function addPublic(m) {
   if (S.pubIds.has(m.id)) return;
-  S.pubIds.add(m.id); S.pub.push(m); learnNick(m.userName);
+  S.pubIds.add(m.id); S.pub.push(m); learnNick(m.userName); updateCopyBtn();
   if (S.pub.length > 300) { const x = S.pub.shift(); S.pubIds.delete(x.id); }
   if (S.tab !== "public" || S.dlg) return;
   const stick = nearBottom(), box = $("v-public"), prev = S.pub[S.pub.length - 2];
@@ -760,7 +817,7 @@ async function refreshGames() {
 // ---- вид, шапка, BackButton
 function showView() {
   const inDlg = !!S.dlg;
-  $("tabsrow").hidden = inDlg; $("dhead").hidden = !inDlg;
+  $("tabsrow").hidden = inDlg; $("dhead").hidden = !inDlg; updateCopyBtn();
   $("v-public").hidden = inDlg || S.tab !== "public";
   $("v-list").hidden = inDlg || S.tab !== "private";
   $("v-dialog").hidden = !inDlg;
@@ -970,6 +1027,7 @@ function boot(tg) {
     if (!d || b.scrollWidth <= b.clientWidth) return;
     e.preventDefault(); b.scrollLeft += e.deltaMode === 1 ? d * 30 : d;
   }, { passive: false });
+  $("copy10").addEventListener("click", copyLastTen);
   $("scroll").addEventListener("scroll", () => { S.atBottom = nearBottom(); if (S.atBottom) { $("pill").hidden = true; S.newCount = 0; } }, { passive: true });
   if (window.ResizeObserver) new ResizeObserver(() => { if (S.atBottom && feedView()) { const s = $("scroll"); s.scrollTop = s.scrollHeight; } }).observe($("scroll"));   // композер вырос — лента остаётся внизу
   const vv = window.visualViewport;   // клавиатура: высота страницы = видимая область
