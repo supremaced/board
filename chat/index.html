@@ -191,6 +191,12 @@
   .aix { flex: none; width: 40px; height: 40px; border: 0; border-radius: 50%; background: var(--bg); color: var(--hint); font-size: 16px; cursor: pointer; }
   .aibody { overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding: 2px 18px 14px; padding-bottom: 10px; display: flex; flex-direction: column; gap: 14px; }
   .aifoot { flex: none; display: flex; flex-direction: column; gap: 2px; padding: 8px 18px max(6px, env(safe-area-inset-bottom)); border-top: 1px solid var(--sep); }
+  .ailabrow { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 0 0 6px; }
+  .ailabrow .ailab { margin: 0; }
+  .aist { font-size: 12px; color: var(--hint); }
+  .aist.ok { color: #2fa36b; } .aist.bad { color: #d4584d; }
+  .aiconf { margin-top: 8px; padding: 7px 10px; border-radius: 10px; font-size: 13px; line-height: 1.35; background: color-mix(in srgb, var(--accent) 10%, transparent); }
+  .aiconf button { margin-left: 4px; min-height: 32px; padding: 0 12px; border: 0; border-radius: 9px; background: var(--btn); color: var(--btn-text); font-size: 13px; font-weight: 650; cursor: pointer; }
   .ailab { display: block; margin: 0 0 6px; font-size: 12.5px; font-weight: 650; color: var(--hint); }
   .aiacct { display: flex; flex-wrap: wrap; gap: 6px; }
   .aiacct .chip { display: inline-flex; align-items: center; gap: 7px; min-height: 40px; padding: 0 12px 0 6px; border: 1.5px solid var(--sep); border-radius: 20px; background: none; cursor: pointer; font-weight: 600; font-size: 14px; }
@@ -348,8 +354,9 @@
     <div class="aihead"><h2 id="ai-h">Промпт для ИИ</h2><button class="aix" id="aix" type="button" aria-label="Закрыть">✕</button></div>
     <div class="aibody" id="aibody">
       <div><span class="ailab" id="ai-l1">Писать от аккаунта</span><div class="aiacct" id="aiacct" role="radiogroup" aria-labelledby="ai-l1"></div></div>
-      <div><label class="ailab" for="aipersona">Характер аккаунта</label>
+      <div><div class="ailabrow"><label class="ailab" for="aipersona">Характер аккаунта</label><span class="aist" id="aist" role="status" aria-live="polite"></span></div>
         <textarea id="aipersona" rows="3" maxlength="1000" placeholder="Кто он, как пишет: возраст, словечки, ошибки, КАПС. Запоминается для аккаунта"></textarea>
+        <div class="aiconf" id="aiconf" hidden>Характер изменили в другом месте — обновить? <button type="button" id="aiconfb">Обновить</button></div>
         <div class="aichips" id="aichips"></div></div>
       <div id="aiqsec" hidden><span class="ailab">Ответить на</span><div class="aiq"><div class="rtxt"><b id="aiqn"></b><span id="aiqt"></span></div><button id="aiqx" type="button" aria-label="Убрать цитату">✕</button></div></div>
       <div><label class="ailab" for="aiwish">Пожелание (необязательно)</label><input id="aiwish" type="text" maxlength="200" autocomplete="off" placeholder="Например: по-дедовски, посильнее"></div>
@@ -399,7 +406,7 @@ const ST = { ok: "✓", sent: "⏳", unconf: "⚠️" };
 const ST_TITLE = { ok: "Доставлено на сайт", sent: "Отправляется", unconf: "Сайт не подтвердил" };
 const S = { api: null, init: "", tg: null, me: null, accts: [], photos: new Map(), avFail: new Map(), games: [], rp: new Map(), gh: "", skew: 0, gCollapsed: false, gOpen: false, gSig: "", gSeq: 0, gAt: 0, tab: "public", dlg: null,
             pub: [], pubIds: new Set(), dialogs: [], dmsgs: [], last: 0, from: null, drafts: {}, fails: 0, sending: false, loopOn: false,
-            noteMsg: null, noteUntil: 0, reply: null, ai: null, newCount: 0, atBottom: true };
+            noteMsg: null, noteUntil: 0, reply: null, ai: null, personas: {}, pver: undefined, newCount: 0, atBottom: true };
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -647,37 +654,32 @@ async function copyMsg(m, btn) {
   copyDone(ok, "Сообщение скопировано", btn);
 }
 // ---- «Промпт для ИИ»: окно с характером аккаунта, пожеланием и историей (общий чат или личная переписка) -> готовый текст для Claude
+// <ai-shared>
+// «Промпт для ИИ»: заготовки характеров и сборка текста — одна копия в мини-приложении «Чат» и в панели (tests/test_card_sync.py сверяет побайтно).
+// Вход aiPrompt(o): me — ник моего аккаунта, dlg — личная переписка?, peer — ник собеседника, rows — [{t, nick, mine, toMe, text}] от старых к новым,
+// n — 10 или 20, persona, wish, msg — {nick, time, text} (на что ответить) или null.
 const PERSONAS = [
   "Дед 70 лет, 40 лет в шашках, плохо видит, пишет с ошибками (ти, знаеш, скозал), КАПС для выделения",
   "Дерзкий школьник, пишет без запятых и строчными",
   "Вежливый профессор, витиевато и с иронией",
   "Весёлый тролль, всё переводит в шутку",
 ];
+const PERSONA_MAX = 1000, WISH_MAX = 200;
 const flatTx = (t) => String(t || "").replace(/[—–]/g, "-").replace(/[«»]/g, '"').replace(/\s+/g, " ").trim();   // ИИ не должен перенимать длинные тире и ёлочки из чужих строк
+const aiHm = (ms) => { const d = new Date(ms), p = (x) => String(x).padStart(2, "0"); return p(d.getHours()) + ":" + p(d.getMinutes()); };
 function aiPrompt(o) {
   o = o || {};
-  const uid = o.uid != null ? o.uid : sender(), n = o.n === 20 ? 20 : 10, dlg = S.dlg;
-  const a = S.accts.find((x) => x.uid === String(uid)), me = flatTx(cleanNick((a && a.name) || "")), meL = me.toLowerCase();
-  const nickOf = (m) => flatTx(cleanNick(m.userName || ("Игрок " + m.userId)));
-  let rows, peer = "";
-  if (dlg) {
-    peer = flatTx(cleanNick(dlg.peerName || ("Игрок " + dlg.peer)));
-    rows = S.dmsgs.map((m) => ({ t: m.time, nick: m.mine ? (me || "Я") : peer, mine: !!m.mine, text: flatTx(m.text), toMe: false }));
-  } else {
-    rows = S.pub.map((m) => {
-      const mn = (m.acct != null && String(m.acct) === String(uid)) || (!!meL && nickOf(m).toLowerCase() === meL), p = mn ? null : parseReply(m.text);
-      return { t: m.time, nick: nickOf(m), mine: mn, text: flatTx(m.text), toMe: !!(p && meL && flatTx(cleanNick(p.nick)).toLowerCase() === meL) };
-    });
-  }
-  const line = (r) => "[" + hm(r.t) + "] " + r.nick + (r.mine ? " (это я)" : "") + ": " + r.text;
+  const n = o.n === 20 ? 20 : 10, dlg = !!o.dlg, me = flatTx(o.me), peer = flatTx(o.peer);
+  const rows = (o.rows || []).map((r) => ({ t: r.t, nick: flatTx(r.nick), mine: !!r.mine, toMe: !!r.toMe, text: flatTx(r.text) }));
+  const line = (r) => "[" + aiHm(r.t) + "] " + r.nick + (r.mine ? " (это я)" : "") + ": " + r.text;
   const last = rows.slice(-n), older = rows.slice(0, -n).filter((r) => r.mine).slice(-8);
-  const persona = flatTx(o.persona).slice(0, 1000).replace(/\.+$/, ""), wish = flatTx(o.wish).slice(0, 200), msg = o.msg;
+  const persona = flatTx(o.persona).slice(0, PERSONA_MAX).replace(/\.+$/, ""), wish = flatTx(o.wish).slice(0, WISH_MAX), msg = o.msg;
   const L = ['Помоги ответить в чате сайта онлайн-шашек. Я пишу ' + (me ? 'от аккаунта "' + me + '"' : "от своего аккаунта") + "."];
   if (persona) L.push("Мой персонаж: " + persona + ". Держись этого образа во всём: возраст, характер, словечки, ошибки в словах.");
-  L.push("Сейчас " + hm(Date.now()) + ". " + (dlg ? "Личная переписка с " + peer : "Общий чат") + ", " + (last.length === 1 ? "последнее сообщение" : "последние " + last.length + " " + (last.length % 10 >= 2 && last.length % 10 <= 4 && (last.length < 10 || last.length > 20) ? "сообщения" : "сообщений")) + " от старых к новым:");
+  L.push("Сейчас " + aiHm(Date.now()) + ". " + (dlg ? "Личная переписка с " + peer : "Общий чат") + ", " + (last.length === 1 ? "последнее сообщение" : "последние " + last.length + " " + (last.length % 10 >= 2 && last.length % 10 <= 4 && (last.length < 10 || last.length > 20) ? "сообщения" : "сообщений")) + " от старых к новым:");
   if (last.length) for (const r of last) L.push(line(r) + (r.toMe ? "  ← обращается ко мне" : "")); else L.push("(сообщений пока нет)");
   if (older.length) L.push("Как я обычно пишу (мои прошлые сообщения):", ...older.map((r) => "- " + r.text));
-  if (msg) L.push("Ответить нужно на это сообщение: [" + hm(msg.time) + "] " + flatTx(msg.nick) + ": " + flatTx(msg.text));
+  if (msg) L.push("Ответить нужно на это сообщение: [" + aiHm(msg.time) + "] " + flatTx(msg.nick) + ": " + flatTx(msg.text));
   if (wish) L.push("Пожелание: " + wish);
   L.push("",
     "Дай 3 варианта моего ответа, разных по настроению, чтобы я выбрал.",
@@ -692,7 +694,24 @@ function aiPrompt(o) {
     "Ответ: только 3 варианта, каждый с новой строки через пустую строку, без нумерации, кавычек и пояснений.");
   return L.join("\n");
 }
-// хранилище настроек: CloudStorage Telegram (синхронизируется между устройствами), иначе localStorage
+// </ai-shared>
+function aiInput(o) {   // вход aiPrompt из состояния страницы: общий чат или открытая личная переписка
+  const uid = o.uid != null ? o.uid : sender(), dlg = S.dlg;
+  const a = S.accts.find((x) => x.uid === String(uid)), me = cleanNick((a && a.name) || ""), meL = flatTx(me).toLowerCase();
+  const nickOf = (m) => cleanNick(m.userName || ("Игрок " + m.userId));
+  let rows, peer = "";
+  if (dlg) {
+    peer = cleanNick(dlg.peerName || ("Игрок " + dlg.peer));
+    rows = S.dmsgs.map((m) => ({ t: m.time, nick: m.mine ? (me || "Я") : peer, mine: !!m.mine, text: m.text, toMe: false }));
+  } else {
+    rows = S.pub.map((m) => {
+      const mn = (m.acct != null && String(m.acct) === String(uid)) || (!!meL && flatTx(nickOf(m)).toLowerCase() === meL), p = mn ? null : parseReply(m.text);
+      return { t: m.time, nick: nickOf(m), mine: mn, text: m.text, toMe: !!(p && meL && flatTx(cleanNick(p.nick)).toLowerCase() === meL) };
+    });
+  }
+  return { me, dlg: !!dlg, peer, rows, n: o.n, persona: o.persona, wish: o.wish, msg: o.msg };
+}
+// хранилище настроек (пожелание, 10/20 — личные, на устройстве): CloudStorage Telegram, иначе localStorage
 const aiKey = (p, uid) => p + "_" + String(uid || "none").replace(/[^A-Za-z0-9_-]/g, "_");
 function cloudOK() { const g = S.tg; try { return !!(g && g.CloudStorage && g.isVersionAtLeast && g.isVersionAtLeast("6.9")); } catch (e) { return false; } }
 function lsGet(k) { try { return localStorage.getItem("chat." + k) || ""; } catch (e) { return ""; } }
@@ -701,6 +720,110 @@ function setStore(k, v) { lsSet(k, v); if (cloudOK()) { try { S.tg.CloudStorage.
 function getStore(k, cb) {
   cb(lsGet(k));
   if (cloudOK()) { try { S.tg.CloudStorage.getItem(k, (err, val) => { if (!err && val && val !== lsGet(k)) { lsSet(k, val); cb(val); } }); } catch (e) { /* нет */ } }
+}
+// ---- характеры аккаунтов: общие, живут на мосту (/mini/personas), тут — кэш S.personas {uid: {text, at, by}} и версия S.pver
+const normP = (v) => String(v || "").replace(/\r\n?/g, "\n").trim();
+const personaOf = (uid) => normP((S.personas[uid] || {}).text);
+let psync = null, psyncAgain = false, psyncFails = 0, psyncTimer = 0;
+function syncPersonas() {   // перечитать характеры с моста; одновременно — один запрос, пришедшее во время запроса — ещё круг
+  if (psync) { psyncAgain = true; return psync; }
+  psync = (async () => {
+    do {
+      psyncAgain = false;
+      try {
+        const d = await api("/mini/personas"); S.personas = d.personas || {}; S.pver = d.ver; applyPersonas();
+        if (!pmig) migratePersonas();   // миграция — только после удачной загрузки: иначе пустой кэш принять за пустой мост и затереть чужой характер
+        psyncFails = 0;
+      } catch (e) {   // повтор с паузой (опрос событий может не вернуться ещё 20 с); сверка по pv в опросе подстрахует
+        if (!psyncTimer) psyncTimer = setTimeout(() => { psyncTimer = 0; syncPersonas(); }, Math.min(15000, 2000 * ++psyncFails));
+      }
+    } while (psyncAgain);
+  })().finally(() => { psync = null; });
+  return psync;
+}
+function setPst(kind) {   // пометка у поля: Сохраняю… / Сохранено / Не сохранилось — повторю
+  const e = $("aist"); if (!e) return;
+  e.textContent = { saving: "Сохраняю…", saved: "Сохранено", fail: "Не сохранилось — повторю" }[kind] || "";
+  e.className = "aist" + (kind === "fail" ? " bad" : kind === "saved" ? " ok" : "");
+}
+function showConf(text) {
+  const A = S.ai; if (!A) return;
+  A.remote = text; $("aiconf").hidden = text == null;
+}
+function applyPersonas() {   // пришли свежие характеры: открытое поле обновить, не затирая то, что человек печатает сейчас
+  const A = S.ai; if (!A) return;
+  const pe = $("aipersona"), remote = personaOf(A.uid), mine = normP(pe.value);
+  if (remote === A.base) { if (A.remote != null) showConf(null); return; }
+  if (mine === remote) { A.base = remote; showConf(null); return; }   // эхо собственной записи
+  if (mine === A.base && !PS.q.has(A.uid)) {   // своих правок нет — подставить чужие
+    pe.value = remote; A.base = remote; showConf(null); refreshPrev();
+  } else showConf(remote);   // идёт ввод — только спросить
+}
+const PS = { q: new Map(), timer: 0, busy: false, cur: null, fails: 0, last: 0 };   // очередь записи: uid -> текст
+function schedSave(uid, text) {
+  PS.q.set(uid, text); clearTimeout(PS.timer);
+  PS.timer = setTimeout(flushSave, Math.max(800, PS.last + 2100 - Date.now()));   // мост пускает запись раз в 2 с
+  renderPst();
+}
+function renderPst() {
+  const A = S.ai; if (!A) return;
+  if (PS.q.has(A.uid) || PS.cur === A.uid) setPst(PS.fails ? "fail" : "saving");
+  else if (A.saved) setPst("saved"); else setPst("");
+}
+async function flushSave() {
+  clearTimeout(PS.timer); PS.timer = 0;
+  if (PS.busy || !PS.q.size) return;
+  const [uid, text] = PS.q.entries().next().value;
+  PS.q.delete(uid); PS.busy = true; PS.cur = uid; PS.last = Date.now();
+  let again = 2100;
+  try {
+    const r = await api("/mini/personas/" + encodeURIComponent(uid), { text });
+    PS.fails = 0;
+    if (r.text) S.personas[uid] = { text: r.text, at: r.at, by: "tg" }; else delete S.personas[uid];
+    const A = S.ai;
+    if (A && A.uid === uid) { A.base = normP(r.text); A.saved = true; if (A.remote != null && normP($("aipersona").value) === A.base) showConf(null); }
+    syncPersonas();   // версия на мосту выросла — подтянуть заодно чужие правки других аккаунтов
+  } catch (e) {
+    PS.fails++;
+    if (!PS.q.has(uid)) PS.q.set(uid, text);   // более новый текст не затираем
+    again = e.status === 429 ? 2300 : Math.min(10000, 2000 * PS.fails);
+    if (e.status === 401 || e.status === 403 || e.status === 404) { PS.q.delete(uid); PS.fails = 0; setPst(""); note(e.message, true, 6000); }
+  } finally {
+    PS.busy = false; PS.cur = null;
+    if (PS.q.size) PS.timer = setTimeout(flushSave, again);
+    renderPst();
+  }
+}
+function flushNow() { if (PS.q.size) { clearTimeout(PS.timer); PS.timer = 0; flushSave(); } }
+function legacyPersona(uid) {   // прежнее хранение: CloudStorage / localStorage persona_<uid>
+  return new Promise((res) => {
+    const k = aiKey("persona", uid), l = lsGet(k);
+    if (normP(l)) return res(l);
+    if (!cloudOK()) return res("");
+    const t = setTimeout(() => res(""), 1500);
+    try { S.tg.CloudStorage.getItem(k, (err, v) => { clearTimeout(t); res(!err && v ? v : ""); }); } catch (e) { clearTimeout(t); res(""); }
+  });
+}
+let pmig = false;
+async function migratePersonas() {   // одноразово на устройстве: на мосту пусто, а локально есть характер — отправить на мост
+  if (pmig) return; pmig = true;
+  for (const a of S.accts.slice()) {
+    if (lsGet("pmig_" + a.uid) === "1") continue;
+    try {
+      if (!S.personas[a.uid]) {
+        const old = normP(await legacyPersona(a.uid));
+        if (old && !S.personas[a.uid]) {
+          for (let k = 0; k < 4; k++) {
+            try { const r = await api("/mini/personas/" + encodeURIComponent(a.uid), { text: old.slice(0, PERSONA_MAX) }); S.personas[a.uid] = { text: r.text, at: r.at, by: "tg" }; lsSet("pmig_" + a.uid, "1"); break; }
+            catch (e) { if (e.status !== 429) throw e; await sleep(2300); }
+          }
+          await sleep(2100);
+        }
+      }
+      lsSet("pmig_" + a.uid, "1");
+    } catch (e) { /* не вышло — в следующий раз */ }
+  }
+  syncPersonas();
 }
 function syncBack() {
   const bb = S.tg && S.tg.BackButton;
@@ -713,24 +836,26 @@ function openAi(m) {
   if (S.ai) return;
   const uid = sender() || "";
   const n = lsGet("ain") === "20" ? 20 : 10;
-  S.ai = { uid, msg: m ? aiMsgOf(m, !!S.dlg) : null, n, dlg: S.dlg, dirty: false };
+  S.ai = { uid, msg: m ? aiMsgOf(m, !!S.dlg) : null, n, dlg: S.dlg, base: "", remote: null, saved: false };
   $("ai").hidden = false; $("app").classList.add("locked"); syncBack(); haptic("tap");
   $("aiprev").hidden = true; $("aishow").textContent = "Показать промпт"; $("aishow").setAttribute("aria-expanded", "false");
   $("aicopy").textContent = "Скопировать промпт"; $("aicopy").classList.remove("done");
   renderAi(); fillAi();
+  syncPersonas();   // при открытии — свежий характер с моста
 }
 function closeAi() {
   if (!S.ai) return;
+  flushNow();
   S.ai = null; $("ai").hidden = true; $("app").classList.remove("locked"); syncBack();
   if (document.activeElement && document.activeElement.blur && $("ai").contains(document.activeElement)) document.activeElement.blur();
 }
-function fillAi() {   // характер и пожелание выбранного аккаунта
-  const A = S.ai, uid = A.uid; A.dirty = false;
+function fillAi() {   // характер (с моста) и пожелание (на устройстве) выбранного аккаунта
+  const A = S.ai, uid = A.uid; A.dirtyW = false; A.remote = null; A.saved = false;
   const pe = $("aipersona"), wi = $("aiwish");
-  pe.value = ""; wi.value = "";
-  getStore(aiKey("persona", uid), (v) => { if (S.ai === A && A.uid === uid && !A.dirty) { pe.value = v.slice(0, 1000); refreshPrev(); } });
-  getStore(aiKey("wish", uid), (v) => { if (S.ai === A && A.uid === uid && !A.dirtyW) { wi.value = v.slice(0, 200); refreshPrev(); } });
-  A.dirtyW = false; refreshPrev();
+  A.base = personaOf(uid); pe.value = A.base; wi.value = ""; showConf(null);
+  if (PS.q.has(uid)) { pe.value = PS.q.get(uid); }   // ещё не ушедшая правка этого аккаунта
+  getStore(aiKey("wish", uid), (v) => { if (S.ai === A && A.uid === uid && !A.dirtyW) { wi.value = v.slice(0, WISH_MAX); refreshPrev(); } });
+  renderPst(); refreshPrev();
 }
 function renderAi() {
   const A = S.ai; if (!A) return;
@@ -744,7 +869,8 @@ function renderAi() {
     b.appendChild(el("span", null, cleanNick(a.name)));
     if (pick) b.addEventListener("click", () => {
       if (a.uid === A.uid) return;
-      setFrom(a.uid); A.uid = a.uid; renderAi(); fillAi();
+      flushNow();   // правка прежнего аккаунта уходит на мост до смены
+      setFrom(a.uid); A.uid = a.uid; renderAi(); fillAi(); syncPersonas();
     }); else b.disabled = true;
     box.appendChild(b);
   }
@@ -753,8 +879,8 @@ function renderAi() {
     const b = el("button", null, p); b.type = "button";
     b.addEventListener("click", () => {
       const pe = $("aipersona"), cur = pe.value.trim();
-      pe.value = (cur ? cur + (/[.!?]$/.test(cur) ? " " : ". ") + p : p).slice(0, 1000);
-      A.dirty = true; setStore(aiKey("persona", A.uid), pe.value); haptic("tap"); refreshPrev();
+      pe.value = (cur ? cur + (/[.!?]$/.test(cur) ? " " : ". ") + p : p).slice(0, PERSONA_MAX);
+      A.saved = false; schedSave(A.uid, pe.value); haptic("tap"); refreshPrev();
     });
     ch.appendChild(b);
   }
@@ -762,7 +888,7 @@ function renderAi() {
   if (A.msg) { $("aiqn").textContent = A.msg.nick; $("aiqt").textContent = flatTx(A.msg.text); }
   for (const b of $("aiseg").children) b.setAttribute("aria-checked", String(Number(b.dataset.n) === A.n));
 }
-function aiOpts() { const A = S.ai; return { uid: A.uid, n: A.n, msg: A.msg, persona: $("aipersona").value, wish: $("aiwish").value }; }
+function aiOpts() { const A = S.ai; return aiInput({ uid: A.uid, n: A.n, msg: A.msg, persona: $("aipersona").value, wish: $("aiwish").value }); }
 function refreshPrev() { if (S.ai && !$("aiprev").hidden) $("aiprev").textContent = aiPrompt(aiOpts()); }
 async function copyAi() {
   if (!S.ai) return;
@@ -789,16 +915,22 @@ function setupAi() {
   for (const b of $("aiseg").children) b.addEventListener("click", () => {
     if (!S.ai) return; S.ai.n = Number(b.dataset.n) === 20 ? 20 : 10; lsSet("ain", String(S.ai.n)); renderAi(); refreshPrev();
   });
-  let tp = 0, tw = 0;
+  let tw = 0;
   $("aipersona").addEventListener("input", () => {
-    if (!S.ai) return; S.ai.dirty = true; refreshPrev();
-    const uid = S.ai.uid, v = $("aipersona").value; clearTimeout(tp); tp = setTimeout(() => setStore(aiKey("persona", uid), v), 250);
+    if (!S.ai) return; S.ai.saved = false; refreshPrev(); schedSave(S.ai.uid, $("aipersona").value);
+  });
+  $("aiconfb").addEventListener("click", () => {   // «обновить»: взять чужой текст вместо своего
+    const A = S.ai; if (!A || A.remote == null) return;
+    PS.q.delete(A.uid); clearTimeout(PS.timer); PS.timer = 0;
+    $("aipersona").value = A.remote; A.base = A.remote; showConf(null); renderPst(); refreshPrev();
   });
   $("aiwish").addEventListener("input", () => {
     if (!S.ai) return; S.ai.dirtyW = true; refreshPrev();
     const uid = S.ai.uid, v = $("aiwish").value; clearTimeout(tw); tw = setTimeout(() => setStore(aiKey("wish", uid), v), 250);
   });
   for (const id of ["aipersona", "aiwish"]) $(id).addEventListener("focus", () => setTimeout(() => { try { $(id).scrollIntoView({ block: "nearest" }); } catch (e) { /* нет */ } }, 300));
+  document.addEventListener("visibilitychange", () => { if (document.hidden) flushNow(); });
+  window.addEventListener("pagehide", flushNow);
   $("copy10").addEventListener("click", () => openAi(null));
   $("dai").addEventListener("click", () => openAi(null));
 }
@@ -1600,6 +1732,7 @@ function onEvent(e) {
     renderList();
     return;
   }
+  if (e.type === "persona") return;   // версия pv в ответе опроса запускает перечитывание (loop); событие нужно, чтобы опрос проснулся сразу
   if (e.type === "chat_status") {
     if (S.dlg && S.dlg.acct === e.acct && S.dlg.peer === e.peer) { const m = S.dmsgs.find((x) => x.id === e.id); if (m) { m.st = e.st; renderDialog(); } }
     const d = S.dialogs.find((x) => x.acct === e.acct && x.peer === e.peer);
@@ -1625,6 +1758,7 @@ async function loadAll() {
   if (!ok(S.from)) S.from = ok(saved) ? saved : ((S.accts.find((a) => a.online && !(a.chat_opens_at > Date.now())) || S.accts[0] || {}).uid || null);
   renderPieces(); showView();
   if (S.accts.some((a) => S.photos.get(a.uid) == null)) setTimeout(refreshMe, 2500);
+  syncPersonas();
 }
 function refreshOwnIcons() {   // фото аккаунта стало известно — значки в ленте как в выборе аккаунта
   for (const row of document.querySelectorAll("#v-public .msg.right")) {
@@ -1653,6 +1787,7 @@ async function loop() {
       if (d.reset) { S.last = d.last; await loadAll(); continue; }
       mergePhotos(d.photos); S.last = d.last;
       for (const e of d.events || []) onEvent(e);
+      if (d.pv !== undefined && d.pv !== S.pver) syncPersonas();   // характер изменили в панели или у другого участника
       if (!(d.events || []).length && Date.now() - t0 < 1500) await sleep(2000);   // мост не дал ждать — опрос раз в 2 с
     } catch (e) {
       if (e.status === 401 || e.status === 403) { authFail(e); return; }
