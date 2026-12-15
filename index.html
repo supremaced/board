@@ -55,8 +55,11 @@
   .games { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); gap: 18px; align-items: start; }
 
   .card { background: var(--surface); border-radius: 20px; box-shadow: var(--shadow); padding: 6px 12px 4px; min-width: 0; transition: opacity .3s; }
-  .card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 8px 2px 4px; }
+  .card-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 10px; padding: 8px 2px 4px; }
   .card-head h2 { margin: 0; font-size: 17px; font-weight: 650; letter-spacing: -.005em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card-head .hr { display: flex; align-items: baseline; gap: 8px; flex: none; }
+  .card-head .ser { padding: 1px 9px; border-radius: 999px; font-size: 12.5px; font-weight: 650; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--bot); background: color-mix(in srgb, var(--bot) 13%, transparent); }
+  .card-head .ser[hidden] { display: none; }
   .card-head .tc { color: var(--muted); font-size: 14px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 
   .result { display: flex; align-items: baseline; gap: 10px; margin: 4px 2px 6px; padding: 8px 12px; border-radius: 12px; background: color-mix(in srgb, var(--rc) 13%, transparent); }
@@ -444,6 +447,12 @@ function fmtThink(ms) {   // «думал 4,2 с»: до минуты — с д�
   return Math.floor(s / 60) + " мин " + String(s % 60).padStart(2, "0") + " с";
 }
 // </pure-replay>
+function fmtPts(x) { const w = Math.floor(x); return x % 1 ? (w ? String(w) : "") + "½" : String(w); }   // очки серии: 3½, ½, 20
+function seriesText(g) {   // счёт серии реваншей в комнате, наш аккаунт первым; нет данных или игр 0 — пусто
+  const s = g && g.series;
+  if (!s || typeof s.me !== "number" || typeof s.opp !== "number" || !(s.games >= 1)) return "";
+  return "Серия " + fmtPts(s.me) + ":" + fmtPts(s.opp);
+}
 function motionOk() {
   return !document.hidden && !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
 }
@@ -695,7 +704,10 @@ function makePlayer(isMe) {
 function makeCard() {
   const root = h("article", "card");
   const head = h("header", "card-head"), title = h("h2"), tc = h("span", "tc");
-  head.append(title, tc);
+  const ser = h("span", "ser"), hr = h("span", "hr");
+  ser.hidden = true;
+  hr.append(ser, tc);
+  head.append(title, hr);
   const result = h("div", "result"), rw = h("strong"), rt = h("span");
   result.append(rw, rt);
   result.hidden = true;
@@ -710,7 +722,7 @@ function makeCard() {
   foot.append(sum, list);
   foot.addEventListener("toggle", () => { if (foot.open) list.scrollTop = list.scrollHeight; });   // открыли — к показанному ходу
   root.append(head, opp.el, board, think, me.el, result, foot);   // плашка итога под доской: доски соседних карточек на одной высоте
-  return { root, title, tc, result, rw, rt, opp, me, board, think, tdisc, twho, tmv, tval, foot, lml, lm, more, list, code: null };
+  return { root, title, tc, ser, result, rw, rt, opp, me, board, think, tdisc, twho, tmv, tval, foot, lml, lm, more, list, code: null };
 }
 
 function sideName(first, variant) {   // первая сторона — белые; в английских цвета перевёрнуты (как на доске)
@@ -851,6 +863,7 @@ function updateCard(card, g) {
   setText(card.title, g.mode_name || NAMES[variant] || g.mode || "Партия");
   const ended = g.status === "ended";
   setText(card.tc, g.tc || "");
+  { const st = seriesText(g); setText(card.ser, st); card.ser.hidden = !st; }
   if (ended) {   // плашку показывает showPly, когда доска доиграет последний полуход
     card.result.className = "result " + (RESULTS[g.result] ? g.result : "draw");
     setText(card.rw, RESULTS[g.result] || "Партия окончена");
