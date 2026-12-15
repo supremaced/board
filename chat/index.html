@@ -397,7 +397,7 @@ function splitSite(text) {
 }
 const ST = { ok: "✓", sent: "⏳", unconf: "⚠️" };
 const ST_TITLE = { ok: "Доставлено на сайт", sent: "Отправляется", unconf: "Сайт не подтвердил" };
-const S = { api: null, init: "", tg: null, me: null, accts: [], photos: new Map(), avFail: new Map(), avOk: new Set(), games: [], rp: new Map(), gh: "", skew: 0, gCollapsed: false, gOpen: false, gSig: "", gSeq: 0, gAt: 0, tab: "public", dlg: null,
+const S = { api: null, init: "", tg: null, me: null, accts: [], photos: new Map(), avFail: new Map(), games: [], rp: new Map(), gh: "", skew: 0, gCollapsed: false, gOpen: false, gSig: "", gSeq: 0, gAt: 0, tab: "public", dlg: null,
             pub: [], pubIds: new Set(), dialogs: [], dmsgs: [], last: 0, from: null, drafts: {}, fails: 0, sending: false, loopOn: false,
             noteMsg: null, noteUntil: 0, reply: null, ai: null, newCount: 0, atBottom: true };
 const $ = (id) => document.getElementById(id);
@@ -443,21 +443,121 @@ function initials(name) {
   return ((w[0] || "?")[0] + (w.length > 1 ? w[1][0] : "")).toUpperCase();
 }
 function colorOf(id) { let h = 0; for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) >>> 0; h %= 360; return "linear-gradient(160deg, hsl(" + h + " 52% 62%), hsl(" + h + " 46% 46%))"; }
-function mergePhotos(p) { if (p) for (const k in p) if (p[k] !== null || !S.photos.has(k)) S.photos.set(k, p[k]); }
+function mergePhotos(p) {
+  if (!p) return;
+  for (const k in p) {
+    if (p[k] !== null || !S.photos.has(k)) S.photos.set(k, p[k]);
+    if (p[k] === false) avNone(k); else if (p[k] === true) avUnNone(k);
+  }
+}
+// ---- постоянный кэш аватарок: по id (не по адресу моста — он меняется), миниатюры ?s=96 как data URL в IndexedDB (запасной — localStorage)
+const AV = { m: new Map(), ready: false, db: null, pend: new Map(), refreshed: new Set(), TTL: 86400000, NONE_TTL: 21600000, LS: "chat.av1", LS_MAX: 120, IDB_MAX: 300, size: 96 };
+function avOpenDb() {
+  return new Promise((res) => {
+    try {
+      const r = indexedDB.open("dama-chat-av", 1);
+      r.onupgradeneeded = () => { r.result.createObjectStore("av"); };
+      r.onsuccess = () => res(r.result);
+      r.onerror = r.onblocked = () => res(null);
+    } catch (e) { res(null); }
+  });
+}
+async function avInit() {
+  try {
+    AV.db = await avOpenDb();
+    if (AV.db) {
+      await new Promise((res) => {
+        try {
+          const st = AV.db.transaction("av", "readonly").objectStore("av"), req = st.openCursor();
+          req.onsuccess = () => { const c = req.result; if (c) { if (c.value && (c.value.u || c.value.none)) AV.m.set(String(c.key), c.value); c.continue(); } else res(); };
+          req.onerror = () => res();
+        } catch (e) { res(); }
+      });
+      if (AV.m.size > AV.IDB_MAX) {   // старые записи — вон
+        const old = [...AV.m].sort((a, b) => a[1].at - b[1].at).slice(0, AV.m.size - AV.IDB_MAX);
+        for (const [k] of old) { AV.m.delete(k); try { AV.db.transaction("av", "readwrite").objectStore("av").delete(k); } catch (e) { /* ладно */ } }
+      }
+    } else {
+      const o = JSON.parse(localStorage.getItem(AV.LS) || "{}");
+      for (const k in o) if (o[k] && (o[k].u || o[k].none)) AV.m.set(k, o[k]);
+    }
+  } catch (e) { /* без кэша */ }
+  for (const [k, e] of AV.m) if (e.u && !S.photos.has(k)) S.photos.set(k, true);   // фото известно из кэша — значки сразу как с фото
+  AV.ready = true;
+  const seen = new Set();
+  for (const s of document.querySelectorAll(".ava[data-av]")) { const k = s.dataset.av; if (!seen.has(k)) { seen.add(k); avApply(k); avWant(k); } }
+}
+const avReady = Promise.race([avInit(), new Promise((r) => setTimeout(r, 1500))]);
+function avPut(k, e) {
+  if (!AV.ready) return;
+  AV.m.set(k, e);
+  if (AV.db) { try { AV.db.transaction("av", "readwrite").objectStore("av").put(e, k); } catch (x) { /* ладно */ } return; }
+  try {
+    const all = [...AV.m].sort((a, b) => b[1].at - a[1].at).slice(0, AV.LS_MAX), o = {};
+    for (const [id, v] of all) o[id] = v;
+    localStorage.setItem(AV.LS, JSON.stringify(o));
+  } catch (x) { /* переполнено — живём с памятью */ }
+}
+function avNone(k) { if (!AV.ready) return; const e = AV.m.get(k); if (!(e && (e.u || (e.none && Date.now() - e.at < AV.NONE_TTL / 2)))) avPut(k, { u: null, none: true, at: Date.now() }); }
+function avUnNone(k) { if (!AV.ready) return; const e = AV.m.get(k); if (e && e.none && !e.u) { AV.m.delete(k); if (AV.db) { try { AV.db.transaction("av", "readwrite").objectStore("av").delete(k); } catch (x) { /* ладно */ } } } }
+function avImg(u, instant, k) {
+  const img = new Image();
+  img.alt = ""; img.decoding = "sync"; img.referrerPolicy = "no-referrer";
+  if (instant) img.className = "ok";   // из кэша — без появления из прозрачности
+  else img.onload = () => img.classList.add("ok");
+  img.onerror = () => { img.remove(); if (k) AV.m.delete(k); };
+  img.src = u;
+  return img;
+}
+function avApply(k) {   // подставить фото во все уже нарисованные значки этого id
+  const e = AV.m.get(k);
+  if (!e || !e.u) return;
+  for (const s of document.querySelectorAll('.ava[data-av="' + k + '"]')) {
+    const img = s.querySelector("img");
+    if (!img) s.appendChild(avImg(e.u, false, k)); else if (img.src !== e.u) img.src = e.u;
+  }
+}
+function avBlobUrl(b) { return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsDataURL(b); }); }
+function avFetch(k) {
+  if (AV.pend.has(k) || !S.api) return;
+  const p = (async () => {
+    try {
+      const r = await fetch(S.api + "/avatar/" + encodeURIComponent(k) + "?s=" + AV.size, { referrerPolicy: "no-referrer" });
+      if (r.status === 404) {
+        const e = AV.m.get(k);
+        if (S.photos.get(k) === false && !(e && e.u)) avPut(k, { u: null, none: true, at: Date.now() });
+        else S.avFail.set(k, Date.now() + 240000);   // мост мог ещё не скачать фото — повтор через ~5 мин
+        return;
+      }
+      if (!r.ok) throw new Error(String(r.status));
+      const u = await avBlobUrl(await r.blob());
+      if (!/^data:image\//.test(u)) throw new Error("не картинка");
+      avPut(k, { u, at: Date.now() });
+      S.photos.set(k, true);
+      avApply(k);
+    } catch (x) { S.avFail.set(k, Date.now()); }
+    finally { AV.pend.delete(k); }
+  })();
+  AV.pend.set(k, p);
+}
+function avWant(k) {   // нужна ли сеть для этого id: нет кэша, или кэш старше суток (один раз за сеанс — тихо в фоне)
+  if (!AV.ready || !S.api) return;
+  const e = AV.m.get(k), has = S.photos.get(k), failed = S.avFail.get(k);
+  if (failed && Date.now() - failed < 60000) return;
+  if (e && e.u) { if (Date.now() - e.at > AV.TTL && !AV.refreshed.has(k)) { AV.refreshed.add(k); avFetch(k); } return; }
+  if (has === false || (e && e.none && has !== true && Date.now() - e.at < AV.NONE_TTL)) return;
+  avFetch(k);
+}
 function avatar(id, name, size, own) {
   const a = el("span", "ava" + (size ? " " + size : "") + (own ? " own" : ""), initials(name));
   a.style.setProperty("--c", colorOf(id || name));
   a.setAttribute("aria-hidden", "true");
-  const has = S.photos.get(String(id)), failed = S.avFail.get(String(id));
-  if (id && S.api && has !== false && !(failed && Date.now() - failed < 60000)) {
-    const img = new Image();
-    img.alt = ""; img.decoding = "async"; img.loading = "lazy"; img.referrerPolicy = "no-referrer";
-    if (S.avOk.has(String(id))) img.className = "ok";   // уже показывали — без появления из прозрачности
-    img.onload = () => { img.classList.add("ok"); S.avOk.add(String(id)); };
-    img.onerror = () => { img.remove(); S.avFail.set(String(id), Date.now()); };
-    img.src = S.api + "/avatar/" + encodeURIComponent(id);
-    a.appendChild(img);
-  }
+  if (!id) return a;
+  const k = String(id);
+  a.dataset.av = k;
+  const e = AV.m.get(k);
+  if (e && e.u) a.appendChild(avImg(e.u, true, k));
+  avWant(k);
   return a;
 }
 function acctIndex(uid) { return S.accts.findIndex((a) => a.uid === String(uid)); }
@@ -1513,7 +1613,7 @@ function markRead() {   // открытый диалог: перечитать (
   readTimer = setTimeout(() => { if (S.dlg === dlg) api("/mini/dialog?acct=" + encodeURIComponent(dlg.acct) + "&peer=" + encodeURIComponent(dlg.peer)).catch(() => {}); }, 1500);
 }
 async function loadAll() {
-  const [me, pub, dl] = await Promise.all([api("/mini/me"), api("/mini/public"), api("/mini/dialogs")]);
+  const [me, pub, dl] = await Promise.all([api("/mini/me"), api("/mini/public"), api("/mini/dialogs"), avReady]);
   S.me = me.me; S.accts = me.accounts || []; S.last = me.last || 0;
   mergePhotos(me.photos); mergePhotos(pub.photos); mergePhotos(dl.photos);
   S.pub = pub.messages || []; S.pubIds = new Set(S.pub.map((m) => m.id));
