@@ -8,29 +8,29 @@
 <style>
   /* Светлая тема по умолчанию; тёмная — prefers-color-scheme, ?theme=dark или colorScheme Telegram. */
   :root {
-    --bg: #e6e9ed; --surface: #ffffff; --ink: #17202a; --muted: #667080; --line: #d5dae1;
-    --bot: #2f55d4; --signal: #f2a61b; --signal-ink: #2a1c00; --low: #d93a33;
-    --win: #1d8a56; --loss: #c63d36; --draw: #687283;
+    --bg: #e6e9ed; --surface: #ffffff; --ink: #17202a; --muted: #566070; --line: #d5dae1;
+    --bot: #2f55d4; --signal: #f2a61b; --signal-ink: #2a1c00; --low: #b52a24; --low-bg: #c9362e;
+    --win: #146b41; --loss: #ad2f29; --draw: #535c69;
     --wood-l: #ecd3a9; --wood-d: #a8754b; --frame: #4a3322; --coord: #ead9be; --hl: rgba(255, 206, 40, .5); --arrow: rgba(37, 84, 214, .78);
-    --shadow: 0 1px 2px rgba(23, 32, 42, .06), 0 10px 28px -16px rgba(23, 32, 42, .28);
+    --shadow: 0 1px 2px rgba(23, 32, 42, .08);
     color-scheme: light;
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
-      --bg: #0e1217; --surface: #171c23; --ink: #e6eaf0; --muted: #8c96a4; --line: #29313b;
-      --bot: #8aa3ff; --signal: #f4b53f; --signal-ink: #231700; --low: #ff5a4f;
+      --bg: #0e1217; --surface: #171c23; --ink: #e6eaf0; --muted: #98a2b0; --line: #29313b;
+      --bot: #8aa3ff; --signal: #f4b53f; --signal-ink: #231700; --low: #ff7066; --low-bg: #c9362e;
       --win: #43c487; --loss: #ff6b61; --draw: #9aa3b1;
       --wood-l: #d8bd92; --wood-d: #8b5d39; --frame: #2c1f15; --coord: #cdb796; --hl: rgba(255, 206, 40, .42); --arrow: rgba(120, 155, 255, .85);
-      --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 12px 30px -18px rgba(0, 0, 0, .7);
+      --shadow: 0 1px 2px rgba(0, 0, 0, .3);
       color-scheme: dark;
     }
   }
   :root[data-theme="dark"] {
-    --bg: #0e1217; --surface: #171c23; --ink: #e6eaf0; --muted: #8c96a4; --line: #29313b;
-    --bot: #8aa3ff; --signal: #f4b53f; --signal-ink: #231700; --low: #ff5a4f;
+    --bg: #0e1217; --surface: #171c23; --ink: #e6eaf0; --muted: #98a2b0; --line: #29313b;
+    --bot: #8aa3ff; --signal: #f4b53f; --signal-ink: #231700; --low: #ff7066; --low-bg: #c9362e;
     --win: #43c487; --loss: #ff6b61; --draw: #9aa3b1;
     --wood-l: #d8bd92; --wood-d: #8b5d39; --frame: #2c1f15; --coord: #cdb796; --hl: rgba(255, 206, 40, .42); --arrow: rgba(120, 155, 255, .85);
-    --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 12px 30px -18px rgba(0, 0, 0, .7);
+    --shadow: 0 1px 2px rgba(0, 0, 0, .3);
     color-scheme: dark;
   }
 
@@ -56,7 +56,7 @@
 
   .games { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); gap: 18px; align-items: start; }
 
-  .card { background: var(--surface); border-radius: 20px; box-shadow: var(--shadow); padding: 6px 12px 4px; min-width: 0; transition: opacity .3s; }
+  .card { background: var(--surface); border-radius: 14px; box-shadow: var(--shadow); padding: 6px 12px 4px; min-width: 0; transition: opacity .3s; }
   .card-head { display: flex; align-items: center; justify-content: space-between; gap: 2px 10px; padding: 8px 2px 4px; }   /* одна строка постоянной высоты (line-height названия): название обрезается «…», плашка серии и контроль остаются */
   .card-head h2 { margin: 0; min-width: 0; font-size: 17px; line-height: 26px; font-weight: 650; letter-spacing: -.005em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .card-head .hr { display: flex; align-items: baseline; gap: 8px; flex: none; height: 26px; line-height: 26px; align-items: center; }
@@ -91,7 +91,7 @@
   .clock.none { color: var(--muted); font-weight: 500; }
   .clock.run { background: var(--signal); border-color: var(--signal); color: var(--signal-ink); }
   .clock.low { color: var(--low); border-color: color-mix(in srgb, var(--low) 45%, transparent); }
-  .clock.low.run { background: var(--low); border-color: var(--low); color: #fff; }
+  .clock.low.run { background: var(--low-bg); border-color: var(--low-bg); color: #fff; }
   .clock[hidden] { display: none; }
   .notag .tag { display: none; }
   .card.stale .clock { opacity: .5; }
@@ -141,7 +141,7 @@
   .think .tmv { color: var(--ink); font-weight: 650; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .think .tval:not(:empty) { margin-left: auto; flex: none; padding: 2px 9px; border-radius: 999px; color: var(--ink); background: color-mix(in srgb, var(--signal) 22%, transparent); font-weight: 600; }
 
-  .state { text-align: center; padding: 44px 20px 40px; background: var(--surface); border-radius: 20px; box-shadow: var(--shadow); margin-bottom: 18px; }
+  .state { text-align: center; padding: 44px 20px 40px; background: var(--surface); border-radius: 14px; box-shadow: var(--shadow); margin-bottom: 18px; }
   .state[hidden] { display: none; }
   .state h2 { margin: 0 0 6px; font-size: 19px; }
   .state p { margin: 0 auto; max-width: 34em; color: var(--muted); }
@@ -171,6 +171,17 @@
     .foot { margin: 2px -16px 0; }
     .player.turn::before { left: -16px; }
   }
+
+  /* внутри панели (?embed=1): заголовок и связь с мостом уже есть снаружи, ширина — вся, что дали */
+  :root[data-embed] main { max-width: none; padding: 2px 28px 28px 2px; }
+  :root[data-embed] .top h1, :root[data-embed] .top:has(.live.ok) { display: none; }
+  :root[data-embed] .games { grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 16px; }
+  @media (max-width: 480px) { .card-head { flex-direction: column; align-items: flex-start; gap: 0; } }   /* телефон: название режима целиком */
+  /* три доски в ряд: название — своей строкой, имена не обрезаются часами; «бот» и так снизу и в синем кольце */
+  :root[data-embed] .card-head { flex-direction: column; align-items: flex-start; gap: 0; }
+  :root[data-embed] .card .tag { display: none; }
+  :root[data-embed] .clock { min-width: 74px; padding: 7px 9px; font-size: 19px; }
+  @media (max-width: 760px) { :root[data-embed] main { padding-right: 18px; } }
 </style>
 </head>
 <body>
@@ -1006,16 +1017,25 @@ function makeScrollAnchor(items) {
     }
     return best;
   };
-  const nextOf = (el) => { const list = items(), i = list.indexOf(el); return i >= 0 ? list[i + 1] || null : null; };
+  const seen = (el) => el.isConnected && el.getClientRects().length > 0;   // скрытый (hidden) элемент места не занимает: якорем быть не может
+  const nextOf = (el) => { const list = items(), i = list.indexOf(el); return i >= 0 ? list.slice(i + 1) : null; };
   const fix = () => {
     if (!a) return;
-    if (!a.el.isConnected) {   // якорь убрали — на его место встал следующий: держим его там, где стоял якорь
-      a.el = a.next && a.next.isConnected ? a.next : null;
+    if (!seen(a.el)) {   // якорь убрали или скрыли — на его место встал следующий из оставшихся: держим его там, где стоял якорь
+      a.el = (a.next && a.next.find(seen)) || null;
       if (!a.el) { a = null; return; }
     }
     const dy = a.el.getBoundingClientRect().top - a.top;
-    if (Math.abs(dy) > 0.25) { window.scrollBy(0, dy); own = scrollTop(); }
-    a = scrollTop() <= 2 ? null : { el: a.el, top: a.el.getBoundingClientRect().top, next: null };   // якорь прежний, пока он в окне: колонки сетки переставляются
+    if (Math.abs(dy) > 0.25) {
+      window.scrollBy(0, dy);
+      const rest = a.pad ? a.el.getBoundingClientRect().top - a.top : 0;
+      if (rest > 0.25) {   // страница короче, чем нужно прокрутить
+        a.pad.style.height = (parseFloat(a.pad.style.height) || 0) + rest + Math.max(0, window.innerHeight - a.pad.getBoundingClientRect().bottom) + "px";
+        window.scrollBy(0, rest);
+      }
+      own = scrollTop();
+    }
+    a = scrollTop() <= 2 && !a.pin ? null : { el: a.el, top: a.el.getBoundingClientRect().top, next: null, pin: a.pin, pad: a.pad };   // якорь прежний, пока он в окне: колонки сетки переставляются
   };
   const ro = typeof ResizeObserver === "function" ? new ResizeObserver(fix) : null;
   const upd = () => { if (own >= 0 && Math.abs(scrollTop() - own) < 1) { own = -1; return; } own = -1; a = pick(); };
@@ -1027,12 +1047,13 @@ function makeScrollAnchor(items) {
   return {
     mutate(fn) {
       if (!depth++) {
-        const r = a && a.el.isConnected && scrollTop() > 2 ? a.el.getBoundingClientRect() : null;
+        const r = a && seen(a.el) && (a.pin || scrollTop() > 2) ? a.el.getBoundingClientRect() : null;
         if (r && r.bottom > 0 && r.top < window.innerHeight) a.next = nextOf(a.el); else a = pick();
         if (a && !a.next) a.next = nextOf(a.el);
       }
       try { fn(); } finally { if (!--depth) fix(); }
     },
+    pin(el, pad) { a = el ? { el, top: el.getBoundingClientRect().top, next: nextOf(el), pin: true, pad } : null; },   // держать именно этот элемент (его нажали, он под указателем) до следующей прокрутки, и у самого верха тоже; null — отпустить; pad — пустой блок в конце страницы: растёт, если прокручивать некуда
     watch(el) { if (ro) ro.observe(el); },
     unwatch(el) { if (ro) ro.unobserve(el); },
     fix,
@@ -1207,6 +1228,7 @@ function codeFromUrl() {
 }
 function applyTheme(tg) {
   const root = document.documentElement, q = new URLSearchParams(location.search);
+  if (q.get("embed")) root.dataset.embed = "";   // страница внутри панели
   const forced = q.get("theme");
   let t = tg && tg.themeParams && Object.keys(tg.themeParams).length ? tg.themeParams : null;
   if (!t) { try { t = JSON.parse(hashParams().get("tgWebAppThemeParams") || "null"); } catch (e) { t = null; } }
