@@ -210,6 +210,17 @@
   .aibody textarea, .aibody input[type="text"] { width: 100%; border: 1.5px solid var(--sep); border-radius: 12px; background: var(--bg); padding: 9px 12px; font-size: 16px; line-height: 1.35; outline: none; resize: none; display: block; }
   .aibody input[type="text"] { min-height: 44px; }
   .aibody textarea:focus, .aibody input[type="text"]:focus { border-color: var(--accent); }
+  /* черновики о партии: над полем ввода открытого диалога; текст — в поле, кнопка рядом — сразу игроку */
+  .gdr { margin: 0 0 8px; padding: 2px 0 4px 12px; border-radius: 14px; background: color-mix(in srgb, var(--text) 5%, var(--header)); }
+  .gdr-h { display: flex; align-items: center; font-size: 13px; color: var(--hint); }
+  .gdr-h b { flex: 1; font-weight: 650; }
+  .gdr-h button { min-height: 36px; padding: 0 12px; border: 0; background: none; color: var(--link); font-size: 13px; cursor: pointer; }
+  .gdr-i { display: flex; align-items: center; }
+  .gdr-t { flex: 1; min-width: 0; min-height: 40px; padding: 4px 0; border: 0; background: none; text-align: left; font-size: 14.5px; line-height: 1.3; cursor: pointer; overflow-wrap: anywhere; }
+  .gdr-s { flex: none; width: 44px; height: 40px; border: 0; background: none; color: var(--accent); cursor: pointer; display: grid; place-items: center; }
+  .gdr-s:disabled { color: var(--hint); opacity: .5; cursor: default; }
+  .gdr-s svg { width: 20px; height: 20px; }
+  #app.typing .gdr { display: none; }                            /* клавиатура открыта: место — ленте и полю */
   .aichips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
   .aichips button { min-height: 40px; padding: 6px 12px; border: 0; border-radius: 12px; cursor: pointer; text-align: left; font-size: 13px; line-height: 1.3; color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
   .aichips button:active { background: color-mix(in srgb, var(--accent) 22%, transparent); }
@@ -343,6 +354,7 @@
   </div>
   <footer class="composer" id="composer">
     <div class="pieces" id="pieces" role="radiogroup" aria-label="Писать от аккаунта"></div>
+    <section class="gdr" id="gdr" aria-label="О партии" hidden></section>
     <div class="note" id="note"></div>
     <div class="replybar" id="replybar" hidden><span class="rline"></span><div class="rtxt"><b id="rnick"></b><span id="rquote"></span></div><button class="rx" id="rx" type="button" aria-label="Отменить ответ">✕</button></div>
     <form class="inp" id="form" autocomplete="off">
@@ -663,14 +675,18 @@ async function copyMsg(m, btn) {
 // <ai-shared>
 // «Промпт для ИИ»: заготовки характеров и сборка текста — одна копия в мини-приложении «Чат» и в панели (tests/test_card_sync.py сверяет побайтно).
 // Вход aiPrompt(o): me — ник моего аккаунта, dlg — личная переписка?, peer — ник собеседника, rows — [{t, nick, mine, toMe, text}] от старых к новым,
-// n — 10 или 20, persona, wish, msg — {nick, time, text} (на что ответить) или null.
+// n — 10 или 20, persona, wish, msg — {nick, time, text} (на что ответить) или null; game — строка о последней партии (только в личной; нет — "").
 const PERSONAS = [
   "Дед 70 лет, 40 лет в шашках, плохо видит, пишет с ошибками (ти, знаеш, скозал), КАПС для выделения",
   "Дерзкий школьник, пишет без запятых и строчными",
   "Вежливый профессор, витиевато и с иронией",
   "Весёлый тролль, всё переводит в шутку",
+  "Азартный атакующий: пишет бодро и коротко, любит острые позиции, всегда за реванш",
+  "Спокойный и немногословный: пара слов по делу, без восклицаний",
+  "Любитель комбинаций: хвалит красивые ходы соперника, радуется неожиданным жертвам",
+  "Учтивый: на вы, коротко и по делу, благодарит за партию",
 ];
-const PERSONA_MAX = 1000, WISH_MAX = 200;
+const PERSONA_MAX = 1000, WISH_MAX = 200, GAME_MAX = 300;
 const flatTx = (t) => String(t || "").replace(/[—–]/g, "-").replace(/[«»]/g, '"').replace(/\s+/g, " ").trim();   // ИИ не должен перенимать длинные тире и ёлочки из чужих строк
 const aiHm = (ms) => { const d = new Date(ms), p = (x) => String(x).padStart(2, "0"); return p(d.getHours()) + ":" + p(d.getMinutes()); };
 function aiPrompt(o) {
@@ -680,6 +696,7 @@ function aiPrompt(o) {
   const line = (r) => "[" + aiHm(r.t) + "] " + r.nick + (r.mine ? " (это я)" : "") + ": " + r.text;
   const last = rows.slice(-n), older = rows.slice(0, -n).filter((r) => r.mine).slice(-8);
   const persona = flatTx(o.persona).slice(0, PERSONA_MAX).replace(/\.+$/, ""), wish = flatTx(o.wish).slice(0, WISH_MAX), msg = o.msg;
+  const game = dlg ? flatTx(o.game).slice(0, GAME_MAX).replace(/\.+$/, "") : "";
   const L = ['Помоги ответить в чате сайта онлайн-шашек. Я пишу ' + (me ? 'от аккаунта "' + me + '"' : "от своего аккаунта") + "."];
   if (persona) L.push("Мой персонаж: " + persona + ". Держись этого образа во всём: возраст, характер, словечки, ошибки в словах.");
   L.push("Сейчас " + aiHm(Date.now()) + ". " + (dlg ? "Личная переписка с " + peer : "Общий чат") + ", " + (last.length === 1 ? "последнее сообщение" : "последние " + last.length + " " + (last.length % 10 >= 2 && last.length % 10 <= 4 && (last.length < 10 || last.length > 20) ? "сообщения" : "сообщений")) + " от старых к новым:");
@@ -687,6 +704,7 @@ function aiPrompt(o) {
   if (older.length) L.push("Как я обычно пишу (мои прошлые сообщения):", ...older.map((r) => "- " + r.text));
   if (msg) L.push("Ответить нужно на это сообщение: [" + aiHm(msg.time) + "] " + flatTx(msg.nick) + ": " + flatTx(msg.text));
   if (wish) L.push("Пожелание: " + wish);
+  if (game) L.push("О нашей последней партии: " + game + ". Можно упомянуть одной деталью, если к месту.");
   L.push("",
     "Дай 3 варианта моего ответа, разных по настроению, чтобы я выбрал.",
     "Как писать:",
@@ -715,7 +733,7 @@ function aiInput(o) {   // вход aiPrompt из состояния стран�
       return { t: m.time, nick: nickOf(m), mine: mn, text: m.text, toMe: !!(p && meL && flatTx(cleanNick(p.nick)).toLowerCase() === meL) };
     });
   }
-  return { me, dlg: !!dlg, peer, rows, n: o.n, persona: o.persona, wish: o.wish, msg: o.msg };
+  return { me, dlg: !!dlg, peer, rows, n: o.n, persona: o.persona, wish: o.wish, msg: o.msg, game: dlg && GD.key === draftKey() && GD.facts ? GD.facts.line : "" };
 }
 // хранилище настроек (пожелание, 10/20 — личные, на устройстве): CloudStorage Telegram, иначе localStorage
 const aiKey = (p, uid) => p + "_" + String(uid || "none").replace(/[^A-Za-z0-9_-]/g, "_");
@@ -1164,6 +1182,7 @@ async function openDialog(acct, peer, nameHint) {
   S.dlg = { acct, peer, peerName: d.peerName || nameHint };
   S.dmsgs = []; d.unread = 0; renderBadge();
   showView();
+  loadGd();
   try {
     const r = await api("/mini/dialog?acct=" + encodeURIComponent(acct) + "&peer=" + encodeURIComponent(peer));
     mergePhotos(r.photos);
@@ -1186,6 +1205,70 @@ async function rereadDialog() {   // мост перезапускался: со
   if (stick) toBottom(); else $("scroll").scrollTop = y;
 }
 function closeDialog() { S.dlg = null; showView(); }
+
+// ---- черновики о партии: тексты собирает мост (/mini/drafts, drafts.py); уходят только по нажатию, тем же /mini/send
+const GD = { key: "", facts: null, seq: 0, sig: "", seen: "", used: null };   // used — черновик положили в поле: отправили — блок этой партии убираем
+const gdOffList = () => { try { const v = JSON.parse(sessionStorage.getItem("chat.draftsOff") || "[]"); return Array.isArray(v) ? v : []; } catch (e) { return []; } };
+function gdHide(key, end) {
+  try { sessionStorage.setItem("chat.draftsOff", JSON.stringify(gdOffList().concat(key + ":" + end).slice(-200))); } catch (e) { /* приватный режим */ }
+  if (GD.key === key && GD.facts && GD.facts.ended_at === end) GD.facts = Object.assign({}, GD.facts, { drafts: [] });   // строка для «Промпта для ИИ» остаётся
+  renderGd();
+}
+async function loadGd() {
+  if (!S.dlg) return;
+  const key = draftKey(), my = ++GD.seq, d = S.dlg;
+  if (GD.key !== key) { GD.key = key; GD.facts = null; renderGd(); }
+  try {
+    const f = await api("/mini/drafts?acct=" + encodeURIComponent(d.acct) + "&peer=" + encodeURIComponent(d.peer));
+    if (my !== GD.seq || draftKey() !== key) return;   // пока ждали, открыли другой диалог
+    GD.facts = gdOffList().includes(key + ":" + f.ended_at) ? Object.assign({}, f, { drafts: [] }) : f;
+    const stick = nearBottom(); renderGd(); if (stick) toBottom();
+    refreshPrev();
+  } catch (e) { if (my === GD.seq) GD.seen = ""; }   // без черновиков переписка работает как обычно; со следующим снимком партий спросим ещё раз
+}
+function gdWatch() {   // партия открытого диалога кончилась — черновики о ней (по снимку партий, отдельного опроса нет)
+  const g = S.dlg && pickGame(S.games, S.dlg.acct, S.dlg.peer), k = g && g.status === "ended" && g.drafts ? draftKey() + ":" + g.ended_at : "";   // g.drafts мост ставит, когда факты партии уже записаны
+  if (k && GD.seen !== k) { GD.seen = k; loadGd(); }
+}
+function renderGd() {
+  const box = $("gdr"), f = S.dlg && GD.key === draftKey() ? GD.facts : null, items = (f && f.drafts) || [];
+  const off = !!limitText(S.accts.find((x) => x.uid === sender())) || S.sending, sig = JSON.stringify([GD.key, items, off]);
+  if (sig === GD.sig) return;
+  GD.sig = sig; box.hidden = !items.length; box.textContent = "";
+  if (!items.length) return;
+  const hd = el("div", "gdr-h"), x = el("button", null, "Скрыть"), key = GD.key, end = f.ended_at;
+  x.type = "button"; x.addEventListener("click", () => gdHide(key, end));
+  hd.append(el("b", null, "О партии"), x); box.appendChild(hd);
+  for (const d of items) {
+    const row = el("div", "gdr-i"), t = el("button", "gdr-t", d.text), s = el("button", "gdr-s");
+    t.type = s.type = "button"; t.title = "В поле ввода"; s.disabled = off;
+    s.setAttribute("aria-label", "Отправить: " + d.text);
+    s.appendChild($("send").querySelector("svg").cloneNode(true));
+    t.addEventListener("click", () => gdInto(d.text, key, end));
+    s.addEventListener("click", () => gdSend(d.text, key, end));
+    row.append(t, s); box.appendChild(row);
+  }
+}
+function gdInto(text, key, end) {   // набранное не затираем: черновик — с новой строки, второе нажатие не удваивает
+  const t = $("text"), cur = t.value.trim();
+  if (!("\n" + cur + "\n").includes("\n" + text + "\n")) t.value = cur ? cur + "\n" + text : text;
+  S.drafts[draftKey()] = t.value; saveDrafts(); autosize(); dropAgain(); renderComposer(); t.focus();
+  GD.used = { key, end };
+}
+async function gdSend(text, key, end) {
+  if (S.sending || !S.dlg || draftKey() !== key) return;
+  const dlg = S.dlg;
+  S.sending = true; renderComposer();
+  try {
+    const r = await api("/mini/send", { acct: dlg.acct, peer: dlg.peer, text });
+    if (r.message && S.dlg === dlg) addDm(r.message);
+    gdHide(key, end); haptic("ok");
+  } catch (e) {
+    if (e.status === 401 || e.code === "not_member") return authFail(e);
+    const lost = !e.status || (e.status >= 500 && !e.code);
+    note(lost ? "Связь оборвалась, сообщение могло уйти. Проверьте ленту, прежде чем отправлять снова" : e.code === "repeat" ? "Такое же сообщение подряд не отправить — измените текст" : e.message, true, 9000);
+  } finally { S.sending = false; renderComposer(); }
+}
 
 
 // ---- плавное воспроизведение ходов в панели (тот же планировщик, что на странице доски webapp/index.html): доска отстаёт от моста
@@ -1627,6 +1710,11 @@ function gameCard(g, compact, collapsible) {
     const r = el("div", "gres " + (RESULTS[g.result] ? g.result : "draw"), (RESULTS[g.result] || "Партия окончена") + (g.result_text ? " · " + g.result_text : ""));
     card.appendChild(r);
   }
+  if (compact && g.status === "ended" && g.drafts && g.acct && g.opp && g.acct.id && g.opp.id) {
+    const wb = el("button", "gwrite", "Написать о партии"); wb.type = "button";
+    wb.addEventListener("click", () => openDialog(g.acct.id, g.opp.id, g.opp.name));
+    card.appendChild(wb);
+  }
   return card;
 }
 function pickGame(list, acct, peer) {
@@ -1670,7 +1758,7 @@ async function refreshGames() {
     if (my !== S.gSeq) return;   // пока ждали, ушёл более новый запрос — этот ответ устарел
     if (typeof d.now === "number") S.skew = d.now - Date.now();
     if (d.same) return;
-    mergePhotos(d.photos); S.games = d.games || []; S.gh = d.h || ""; rpSync(S.games); renderGames(); renderList();
+    mergePhotos(d.photos); S.games = d.games || []; S.gh = d.h || ""; rpSync(S.games); renderGames(); renderList(); gdWatch();
   } catch (e) { if (e.status === 401 || e.status === 403) authFail(e); }
 }
 
@@ -1750,6 +1838,7 @@ function renderComposer() {
   else { nt.textContent = a ? "Пишете в общий чат от " + a.name : ""; nt.className = "note"; }
   $("send").disabled = !n || n > MAX_LEN || !!lim || S.sending;
   t.placeholder = S.dlg ? "Сообщение игроку" : "Сообщение в общий чат";
+  renderGd();
 }
 // Отправка, на которую мост не ответил: {text, raw, acct, wait, seen}. Сообщение могло уйти — тот же текст только вторым нажатием; вернулось событием — ушло.
 S.cuts = {};
@@ -1790,6 +1879,7 @@ async function submit(ev) {
   try {
     const r = await api("/mini/send", dlg ? { acct, peer: dlg.peer, text } : { acct, text });
     delete S.cuts[key]; clearSent(key, c);
+    if (GD.used && GD.used.key === key) { gdHide(key, GD.used.end); GD.used = null; }
     if (dlg && r.message && S.dlg === dlg) addDm(r.message);
     if (!dlg) { S.justSent = true; setTimeout(() => { S.justSent = false; }, 15000); note("Отправлено — появится, когда сайт разошлёт сообщение", false, 4000); }
     haptic("ok");
@@ -1822,6 +1912,7 @@ function onEvent(e) {
     const open = S.dlg && S.dlg.acct === e.acct && S.dlg.peer === e.peer;
     if (!e.message.mine && !open) d.unread = (d.unread || 0) + 1;
     S.dialogs.sort((a, b) => ((b.last || {}).time || 0) - ((a.last || {}).time || 0));
+    if (open && e.message.mine && GD.facts && (GD.facts.drafts || []).some((x) => x.text === e.message.text)) gdHide(draftKey(), GD.facts.ended_at);   // этот черновик уже ушёл — отсюда, из панели или из Telegram
     if (open) { addDm(e.message); if (!e.message.mine) markRead(); }
     renderList();
     return;
@@ -1965,7 +2056,7 @@ function boot(tg) {
   $("rx").addEventListener("click", cancelReply);
   document.addEventListener("keydown", (e) => { if (e.key !== "Escape") return; if (S.ai) { e.preventDefault(); closeAi(); } else if (S.reply) { e.preventDefault(); cancelReply(); } });
   const t = $("text");
-  t.addEventListener("input", () => { dropAgain(); S.drafts[draftKey()] = t.value; saveDrafts(); autosize(); renderComposer(); });
+  t.addEventListener("input", () => { if (!t.value.trim()) GD.used = null; /* черновик из поля убрали */ dropAgain(); S.drafts[draftKey()] = t.value; saveDrafts(); autosize(); renderComposer(); });
   t.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); } });
   $("form").addEventListener("submit", submit);
   $("gate-b").addEventListener("click", () => { S.api = null; start(); });

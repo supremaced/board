@@ -141,6 +141,24 @@
   .think .tmv { color: var(--ink); font-weight: 650; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .think .tval:not(:empty) { margin-left: auto; flex: none; padding: 2px 9px; border-radius: 999px; color: var(--ink); background: color-mix(in srgb, var(--signal) 22%, transparent); font-weight: 600; }
 
+  /* подпись стиля под ником нашего аккаунта; нет — места не занимает */
+  .sty { display: inline-block; max-width: 100%; margin-top: 3px; padding: 0 4px; border: 1px solid var(--line); border-radius: 6px; font-size: 11.5px; line-height: 17px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: top; }
+  .sty[hidden] { display: none; }
+  /* метка показанного полухода — в строке раздумья постоянной высоты */
+  .think .ev { flex: none; margin-left: auto; padding: 1px 9px; border-radius: 999px; line-height: 20px; font-weight: 650; color: var(--bot); background: color-mix(in srgb, var(--bot) 14%, transparent); }
+  .think .ev[hidden] { display: none; }
+  .think .ev:not([hidden]) + .tval { display: none; }   /* на эти секунды метка встаёт на место времени: в узкой карточке ход не обрезается */
+  /* разбор после партии: моменты по порядку ходов, каждый можно проиграть на доске карточки */
+  .review { margin: 0 2px 8px; }
+  .review[hidden] { display: none; }
+  .review summary { padding: 4px 0 6px; font-size: 14px; font-weight: 650; cursor: pointer; }
+  .review ol { list-style: none; margin: 0; padding: 0; }
+  .review li { display: grid; grid-template-columns: 3.9em minmax(0, 1fr) auto; align-items: center; column-gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 13.5px; }
+  .review .n { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .review li.on .n, .review li.on .tx { color: var(--bot); }
+  .review button { min-width: 88px; min-height: 32px; padding: 4px 10px; border: 1.5px solid var(--line); border-radius: 9px; background: none; color: var(--bot); font-size: 13px; font-weight: 650; cursor: pointer; }
+  .review li.on button { border-color: var(--bot); }
+
   .state { text-align: center; padding: 44px 20px 40px; background: var(--surface); border-radius: 14px; box-shadow: var(--shadow); margin-bottom: 18px; }
   .state[hidden] { display: none; }
   .state h2 { margin: 0 0 6px; font-size: 19px; }
@@ -617,6 +635,7 @@ function pathsSince(card, pos, P, from) {   // пути полуходов from+
 }
 function posAfter(occ, path) { return { pieces: occ, lf: path[0], lt: path[path.length - 1], moves: [path] }; }
 function replayReset(card, pos, P) {   // мгновенно к позиции, очередь — сбросить
+  stopDemo(card);
   const rp = card.rp, bd = card.bd;
   clearTimeout(rp.timer);
   rp.gen++;
@@ -654,8 +673,11 @@ function feedBoard(card, pos, P, g) {   // новая позиция с мост
     return;
   }
   if (!paths.length) return;
+  let before = rp.occ;   // для метки: что было на доске перед полуходом
   sim.moves.forEach((mv, i) => {
-    rp.q.push({ ply: rp.known + i + 1, mv, path: mv.path, segs: mv.path.length - 1, after: i === sim.moves.length - 1 ? pos.pieces : mv.after, at: null, seg: null });
+    const last = i === sim.moves.length - 1, one = reviewMoves(before, [mv.path], pos.size, pos.variant);
+    rp.q.push({ ply: rp.known + i + 1, mv, path: mv.path, segs: mv.path.length - 1, after: last ? pos.pieces : mv.after, at: null, seg: null, label: one ? moveEvent(one[0]) : "" });
+    before = one ? one[0].after : mv.after;
   });
   rp.known = P;
   rp.occ = pos.pieces;
@@ -705,7 +727,172 @@ async function stepReplay(card) {
   rp.busy = false; rp.cur = null;
   place(bd, posAfter(e.after, e.path), true);   // сверка с позицией этого полухода; подсветка и стрелка проявляются
   showPly(card);
+  flashEvent(card, e.ply, e.label);
   arm(card);
+}
+
+// <pure-review>
+// Разбор после партии и метка живого события — без DOM (node-тест tests/board_review_test.js). Только факты о взятиях, дамках и счёте
+// шашек и то, что прислал мост в story (без оценок). moves — полуходы хвоста: [{ply, by: me|opp, path, caps, promote, after}].
+const REVIEW_MIN_PLIES = 10;
+const CAPTURED = ["", "", "двух", "трёх", "четырёх", "пяти", "шести", "семи", "восьми", "девяти", "десяти"];
+function reviewMoves(pieces, paths, size, variant) {   // simMoves по одному ходу: дамка, полученная посреди взятия (кроме международных), остаётся дамкой
+  let occ = pieces;
+  const out = [];
+  for (const path of paths) {
+    const p = occ[path[0]], sim = simMoves(occ, [path], size);
+    if (!sim) return null;
+    const mv = sim.moves[0], last = p === "w" ? size : p === "b" ? 1 : 0;
+    occ = sim.occ;
+    if (last && !mv.promote && variant !== "international" && path.slice(1, -1).some((s) => parseInt(s.slice(1), 10) === last)) {
+      mv.promote = occ[path[path.length - 1]] = mv.after[path[path.length - 1]] = p.toUpperCase();
+    }
+    out.push(mv);
+  }
+  return out;
+}
+function takenBy(mv) { return mv.caps.reduce((n, seg) => n + seg.length, 0); }
+function moveEvent(mv) {   // метка показанного полухода: «Взятие: 3», «Дамка» или пусто
+  const n = takenBy(mv);
+  return n >= 2 ? "Взятие: " + n : mv.promote ? "Дамка" : "";
+}
+function reviewTitle(from, total) {   // хвост неполный — говорим, о скольких последних ходах речь
+  if (!from) return "Как это было";
+  const n = Math.ceil(total / 2) - Math.ceil((from + 1) / 2) + 1;
+  return "Как это было " + (n % 10 === 1 && n % 100 !== 11 ? "в последнем " + n + " ходе" : "в последних " + n + " ходах");
+}
+function reviewOf(moves, story, opts) {   // -> до 4 пунктов {ply, kind: sac|big|king|turn, text} по порядку ходов
+  const from = opts.from || 0, total = from + (moves ? moves.length : 0), give = opts.variant === "giveaway";
+  if (!moves || !moves.length || total < REVIEW_MIN_PLIES) return [];
+  const at = (ply) => ply > from && ply <= total ? moves[ply - from - 1] : null;
+  const who = (by) => by === "me" ? "Бот" : "Соперник";
+  const found = [];
+  const add = (ply, kind, by, text) => { if (at(ply)) found.push({ ply, kind, by, text }); };
+  if (story) {
+    const s = story.sac;
+    if (s) add(s.ply, "sac", "me", "отдано " + s.given + (s.taken ? ", взято " + s.taken : ""));
+  } else if (!give) {   // тихий ход, соперник взял k, следом та же сторона взяла не меньше k + 1
+    let best = null;
+    for (let i = 0; i + 2 < moves.length; i++) {
+      const a = moves[i], b = moves[i + 1], c = moves[i + 2], k = takenBy(b), t = takenBy(c);
+      if (takenBy(a) || a.by === b.by || a.by !== c.by || k < 1 || t < k + 1) continue;
+      if (!best || t - k > best.gain || (t - k === best.gain && a.by === "me" && best.mv.by !== "me")) best = { mv: a, k, t, gain: t - k };
+    }
+    if (best) add(best.mv.ply, "sac", best.mv.by, "отдано " + best.k + ", взято " + best.t);
+  }
+  let big = null;
+  for (const mv of moves) {
+    const n = takenBy(mv);
+    if (n >= 2 && (!big || n > big.n || (n === big.n && mv.by === "me" && big.mv.by !== "me"))) big = { mv, n };
+  }
+  if (big) add(big.mv.ply, "big", big.mv.by, "взятие " + (CAPTURED[big.n] || big.n) + " шашек");
+  const king = from ? null : moves.find((mv) => mv.promote);
+  if (king) add(king.ply, "king", king.by, "первая дамка");
+  if (story) {
+    if (story.turn) add(story.turn.ply, "turn", null, "Здесь партия повернулась");
+  } else if (!give) {   // после какого полухода перевес в две шашки и больше уже не исчезал
+    const mine = opts.myWhite ? "w" : "b";
+    const lead = (occ) => Object.values(occ).reduce((n, p) => n + (p.toLowerCase() === mine ? 1 : -1), 0);
+    let k = moves.length - 1;
+    const end = lead(moves[k].after), side = Math.sign(end), holds = (v) => Math.sign(v) === side && Math.abs(v) >= 2;
+    if (Math.abs(end) >= 2) {
+      while (k > 0 && holds(lead(moves[k - 1].after))) k--;
+      if (k > 0 || !holds(lead(opts.start))) add(moves[k].ply, "turn", null, "Здесь партия повернулась");
+    }
+  }
+  const out = [];
+  for (const x of found) {
+    let it = out.find((o) => o.ply === x.ply);
+    if (!it) out.push(it = { ply: x.ply, kind: x.kind, by: x.by, facts: [], turn: "" });
+    if (x.kind === "turn") it.turn = x.text; else { it.facts.push(x.text); it.by = x.by; }
+  }
+  return out.sort((a, b) => a.ply - b.ply).slice(0, 4).map((it) => ({ ply: it.ply, kind: it.kind,
+    text: [it.facts.length ? who(it.by) + ": " + it.facts.join(", ") : "", it.turn].filter(Boolean).join(". ") }));
+}
+// </pure-review>
+
+// ---------- разбор после партии и метка события ----------
+const EVENT_MS = 3000, DEMO_LEAD_MS = 500, DEMO_STEP_MS = 600, DEMO_HOLD_MS = 2000;
+function flashEvent(card, ply, label) {   // факт уже показанного полухода, не подсказка
+  if (!label) return;
+  clearTimeout(card.evTimer);
+  card.evPly = ply;
+  setText(card.ev, label);
+  card.ev.hidden = false;
+  card.evTimer = setTimeout(() => { card.ev.hidden = true; }, EVENT_MS);
+}
+function markDemo(card, ply) {
+  for (const r of card.rvRows || []) {
+    const on = r.ply === ply;
+    setCls(r.li, "on", on);
+    setText(r.btn, on ? "Стоп" : "Показать");
+  }
+}
+function stopDemo(card) {   // показ прерван или кончился: доска — снова к финалу
+  const d = card.demo;
+  if (!d) return;
+  card.demo = null;
+  markDemo(card, null);
+  stopAnim(d.bd);
+  place(d.bd, d.final, false);
+}
+async function runDemo(card, ply) {   // позиция перед полуходом, он и до двух следующих, пауза, финал; очередь, часы и подписи не трогаются
+  const again = card.demo && card.demo.ply === ply;
+  stopDemo(card);
+  const data = card.rvData, bd = card.bd;
+  if (again || !data || !bd) return;
+  const moves = data.moves, i = ply - data.from - 1, end = moves[moves.length - 1];
+  const d = card.demo = { ply, bd, final: posAfter(end.after, end.path) };
+  markDemo(card, ply);
+  const alive = () => card.demo === d;
+  const wait = async (ms) => (await tween(bd, ms, () => {})) && alive();
+  stopAnim(bd);
+  place(bd, i ? posAfter(moves[i - 1].after, moves[i - 1].path) : { pieces: data.start, lf: null, lt: null, moves: [] }, false);
+  if (!await wait(DEMO_LEAD_MS)) return;
+  for (let j = i; j < Math.min(i + 3, moves.length); j++) {
+    if (motionOk()) {
+      bd.hl.classList.add("off");
+      bd.arrow.classList.add("off");
+      const fades = [];
+      if (!await playMove(bd, moves[j], RP.SEG_MS, fades)) return;
+      await Promise.all(fades);
+      if (!alive()) return;
+    }
+    place(bd, posAfter(moves[j].after, moves[j].path), true);
+    if (!await wait(DEMO_STEP_MS)) return;
+  }
+  if (await wait(DEMO_HOLD_MS - DEMO_STEP_MS)) stopDemo(card);
+}
+function buildReview(card) {   // хвост моста, сошедшийся с позицией: полуходы и до четырёх пунктов; иначе null
+  const g = card.game, t = card.tail, pos = card.pos;
+  const moves = reviewMoves(t.base.pieces, t.paths, pos.size, pos.variant);
+  if (!moves || !moves.length || !samePieces(moves[moves.length - 1].after, pos.pieces)) return null;
+  moves.forEach((mv, i) => { mv.ply = t.ply + i + 1; mv.by = byOf(card, mv.ply); });
+  const myWhite = typeof g.my_white === "boolean" ? g.my_white : pos.myWhite;
+  const items = reviewOf(moves, g.story && g.story.v === 1 ? g.story : null, { from: t.ply, variant: pos.variant, myWhite, start: t.base.pieces });
+  return items.length ? { from: t.ply, start: t.base.pieces, moves, items } : null;
+}
+function syncReview(card, ended) {   // блок есть только у законченной партии, когда доска доиграла последний полуход
+  const g = card.game;
+  // ended_at ставит только мост: карточка, пропавшая из списка, законченной партией не считается
+  const on = ended && !!g && typeof g.ended_at === "number" && !!card.tail && !!card.pos;
+  const key = on ? card.code + "|" + card.plies + "|" + JSON.stringify(g.story || null) : "";
+  if (card.rvKey === key) return;   // та же партия (опрос, возврат связи) — блок не перестраивается
+  stopDemo(card);
+  card.rvKey = key;
+  const data = card.rvData = on ? buildReview(card) : null;
+  card.rv.hidden = !data;
+  card.rvRows = [];
+  if (!data) { card.rvList.replaceChildren(); return; }
+  setText(card.rvTitle, reviewTitle(data.from, data.from + data.moves.length));
+  card.rvList.replaceChildren(...data.items.map((it) => {
+    const li = h("li"), btn = h("button", "", "Показать");
+    btn.type = "button";
+    btn.addEventListener("click", () => { runDemo(card, it.ply).catch(() => stopDemo(card)); });
+    li.append(h("span", "n", "Ход " + moveNo(it.ply)), h("span", "tx", it.text), btn);
+    card.rvRows.push({ ply: it.ply, li, btn });
+    return li;
+  }));
 }
 
 // ---------- DOM ----------
@@ -738,9 +925,11 @@ function makePlayer(isMe) {
   const meta = h("div", "meta"), disc = h("i", "disc"), side = h("span", "side"), elo = h("span", "elo");
   meta.append(disc, side, elo);
   who.append(nrow, meta);
+  let sty = null;
+  if (isMe) { sty = h("span", "sty"); sty.hidden = true; who.append(sty); }
   const clock = h("time", "clock");
   el.append(ava, who, clock);
-  return { el, ava, name, disc, side, elo, clock, base: null, at: null, run: false };
+  return { el, ava, name, disc, side, elo, sty, clock, base: null, at: null, run: false };
 }
 function makeCard() {
   const root = h("article", "card");
@@ -756,15 +945,21 @@ function makeCard() {
   const board = h("div", "board");
   const stat = h("p", "pstat");
   const think = h("p", "think"), tdisc = h("i", "disc"), twho = h("span", "tw"), tmv = h("b", "tmv"), tval = h("span", "tval");
-  think.append(tdisc, twho, tmv, tval);
+  const ev = h("span", "ev");
+  ev.hidden = true;
+  think.append(tdisc, twho, tmv, ev, tval);
   think.hidden = true;
   const foot = h("details", "foot"), sum = h("summary"), lml = h("span", "lml", "Последний ход"), lm = h("span", "lm"), more = h("span", "more", "Все ходы");
   sum.append(lml, lm, more);
   const list = h("ol", "moves");
   foot.append(sum, list);
   foot.addEventListener("toggle", () => { if (foot.open) list.scrollTop = list.scrollHeight; });   // открыли — к показанному ходу
-  root.append(head, opp.el, board, stat, think, me.el, result, foot);   // плашка итога под доской: доски соседних карточек на одной высоте
-  return { root, title, tc, ser, result, rw, rt, opp, me, board, stat, think, tdisc, twho, tmv, tval, foot, lml, lm, more, list, code: null };
+  const rv = h("details", "review"), rvTitle = h("summary"), rvList = h("ol");
+  rv.append(rvTitle, rvList);
+  rv.hidden = true;
+  rv.open = !("embed" in document.documentElement.dataset);   // во вставке панели — свёрнут
+  root.append(head, opp.el, board, stat, think, me.el, result, rv, foot);   // плашка итога под доской: доски соседних карточек на одной высоте
+  return { root, title, tc, ser, result, rw, rt, opp, me, board, stat, think, tdisc, twho, tmv, ev, tval, rv, rvTitle, rvList, foot, lml, lm, more, list, code: null };
 }
 
 function sideName(first, variant) {   // первая сторона — белые; в английских цвета перевёрнуты (как на доске)
@@ -779,6 +974,11 @@ function fillPlayer(pl, person, first, variant, base, fallbackName) {
   pl.disc.className = "disc " + dc;
   setText(pl.side, sn);
   setText(pl.elo, p.elo != null ? "Эло " + p.elo : "");
+  if (pl.sty) {
+    const st = typeof p.style === "string" ? p.style : "";
+    setText(pl.sty, st);
+    pl.sty.hidden = !st;
+  }
 }
 
 function fillBoard(card, code, plies, g) {
@@ -866,6 +1066,8 @@ function showPly(card) {   // всё, что описывает доску, — 
     }
   }
   fillList(card, n);
+  if (card.evPly != null && card.evPly !== n) { card.evPly = null; card.ev.hidden = true; }   // метка — только у своего полухода
+  syncReview(card, ended);
   if (g) tickCard(card);
 }
 function fillList(card, n) {   // ходы до показанного полухода включительно, по два в строке, со временем раздумья
@@ -903,6 +1105,8 @@ const S = { src: null, liveUrl: null, base: null, timer: null, fails: 0, apiAt: 
 const $id = (id) => document.getElementById(id);
 
 function updateCard(card, g) {
+  const sig = [g.status, g.code, g.plies, JSON.stringify(g.story || null)].join("|");
+  if (card.sig !== sig) { card.sig = sig; stopDemo(card); }   // новые данные с моста прерывают показ
   card.game = g;
   card.freezeAt = null;
   const variant = g.variant || (card.pos && card.pos.variant) || "";
@@ -1065,7 +1269,9 @@ anchor.watch($id("state")); anchor.watch(document.querySelector(".top"));   // �
 const GONE_MS = 25000;   // партия пропала из списка моста — карточка остаётся «Партия окончена» ещё столько
 function dropCard(key, card) {
   if (card.rp) { clearTimeout(card.rp.timer); card.rp.gen++; }
+  card.demo = null;
   if (card.bd) stopAnim(card.bd);
+  clearTimeout(card.evTimer);
   clearTimeout(card.goneTimer);
   anchor.unwatch(card.root);
   card.root.remove();
